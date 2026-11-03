@@ -275,4 +275,34 @@ case "$output" in
 esac
 ok 'WorkspacePath provenance selects the correct container over a newer-mtime mismatch'
 
+# ── Case 10: a sibling repo's project must not be adopted ─────────────────────
+# Running from a non-Xcode repo that sits next to an Xcode repo (~/dev/tool next
+# to ~/dev/App/App.xcodeproj) must stay silent; otherwise the hook counts this
+# repo's sources against the sibling's index and reports a bogus stale count.
+home10="$root/home10"
+ds10="$home10/Library/Developer/Xcode/DerivedData/Sib-xyz/Index.noindex/DataStore"
+mkdir -p "$root/case10/Sib/Sib.xcodeproj/project.xcworkspace" "$root/case10/tool" "$ds10"
+touch -t 200001010000 "$ds10"
+: > "$root/case10/tool/Unrelated.swift"
+run_hook "$root/case10/tool" "$home10"
+[[ "$status" -eq 0 ]] || fail "case10: expected exit 0, got $status (output: '$output')"
+[[ -z "$output" ]] || fail "case10: sibling repo's project must not be adopted, got: '$output'"
+ok "a sibling directory's project is not adopted"
+
+# ── Case 11: project in the parent → scan the project root, not just CWD ──────
+# From App/Sources, a stale file elsewhere in App/ is still stale for App's index.
+home11="$root/home11"
+p11="$root/case11/Up"
+ds11="$home11/Library/Developer/Xcode/DerivedData/Up-xyz/Index.noindex/DataStore"
+mkdir -p "$p11/Up.xcodeproj/project.xcworkspace" "$p11/Sources" "$p11/Tests" "$ds11"
+touch -t 200001010000 "$ds11"
+: > "$p11/Tests/OutsideCwd.swift"
+run_hook "$p11/Sources" "$home11"
+[[ "$status" -eq 0 ]] || fail "case11: expected exit 0, got $status (output: '$output')"
+case "$output" in
+    *"1 Swift file(s) newer than the index for Up"*OutsideCwd.swift*) ;;
+    *) fail "case11: expected stale scan rooted at the project dir, got: '$output'" ;;
+esac
+ok 'project found in the parent → stale scan covers the whole project root'
+
 printf '\nAll %d session-start hook checks passed.\n' "$PASS"
