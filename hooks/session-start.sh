@@ -33,6 +33,21 @@ STATE_FILE="${TMP}/xcindex-edited-${HASH}.txt"
 
 # ── Find the nearest .xcodeproj or .xcworkspace ──────────────────────────────
 
+# physical <path>: resolve symlinks in the directory part. find does not descend
+# into a symlinked starting point, and Xcode records real paths in info.plist.
+physical() {
+    local dir
+    if dir=$(cd -P "$(dirname "$1")" 2>/dev/null && pwd -P); then
+        printf '%s/%s' "${dir%/}" "$(basename "$1")"
+    else
+        printf '%s' "$1"
+    fi
+}
+
+# The raw CWD keys the state file (must match Freshness.swift); discovery and
+# the stale scan use the physical path.
+SEARCH_DIR=$(cd -P "$CWD" 2>/dev/null && pwd -P) || SEARCH_DIR="$CWD"
+
 find_project() {
     # Prefer .xcworkspace over .xcodeproj. CWD is searched two levels deep
     # (repo/App/App.xcodeproj); the parent only one level, so a project
@@ -40,8 +55,8 @@ find_project() {
     # inside a sibling directory (~/dev/OtherApp/OtherApp.xcodeproj) is
     # someone else's and must not be adopted.
     local dir depth ws proj
-    for dir in "$CWD" "$(dirname "$CWD")"; do
-        if [[ "$dir" == "$CWD" ]]; then depth=2; else depth=1; fi
+    for dir in "$SEARCH_DIR" "$(dirname "$SEARCH_DIR")"; do
+        if [[ "$dir" == "$SEARCH_DIR" ]]; then depth=2; else depth=1; fi
         # Exclude the auto-generated workspace nested inside a *.xcodeproj
         # bundle, otherwise PROJECT_NAME resolves to "project" on bare projects.
         ws=$(find "$dir" -maxdepth "$depth" -name "*.xcworkspace" ! -path "*/Pods/*" ! -path "*/.git/*" ! -path "*.xcodeproj/*" 2>/dev/null | head -1)
@@ -64,7 +79,7 @@ PROJECT_NAME=$(basename "$PROJECT" | sed 's/\.[^.]*$//')
 # Scan from CWD when the project lives under it; when it was found in the
 # parent, CWD is a subdirectory and the whole project root is in scope.
 case "$PROJECT" in
-    "$CWD"/*) SCAN_ROOT="$CWD" ;;
+    "$SEARCH_DIR"/*) SCAN_ROOT="$SEARCH_DIR" ;;
     *)        SCAN_ROOT=$(dirname "$PROJECT") ;;
 esac
 
@@ -113,10 +128,11 @@ while IFS= read -r c; do
     fi
 
     # Bare-.xcodeproj builds record the bundle-internal workspace; strip it
-    # before comparing against the project bundle path.
-    ws_stripped="${ws%/project.xcworkspace}"
+    # before comparing against the project bundle path. PROJECT was found
+    # under the physical SEARCH_DIR, so compare against the physical owner.
+    ws_stripped=$(physical "${ws%/project.xcworkspace}")
 
-    if [[ "$ws_stripped" == "$PROJECT" || "$ws" == "$PROJECT" ]]; then
+    if [[ "$ws_stripped" == "$PROJECT" || "$(physical "$ws")" == "$PROJECT" ]]; then
         DATA_STORE="$c"
         break
     fi

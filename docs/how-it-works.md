@@ -58,18 +58,23 @@ contract): the Swift code, `hooks/session-start.sh`, and
 
 ## DerivedData resolution
 
-Finding the right `Index.noindex/DataStore` from a project path takes
-three tries:
+Finding the right `Index.noindex/DataStore` from a project path:
 
 1. If the caller passed `indexStorePath` explicitly, use it.
-2. Otherwise, check Xcode's `IDECustomDerivedDataLocation` preference.
-   If set, use that as the scan base.
-3. Otherwise, scan `~/Library/Developer/Xcode/DerivedData/` for a
-   folder whose name starts with `<ProjectName>-` and pick the most
-   recently modified match.
-
-This mirrors Xcode's own lookup behavior. The scan fallback is what
-lets users who don't pin DerivedData paths "just work."
+2. A directory `projectPath` resolves to the `.xcworkspace` (preferred)
+   or `.xcodeproj` inside it.
+3. Scan Xcode's `IDECustomDerivedDataLocation`, if set, and the default
+   `~/Library/Developer/Xcode/DerivedData/`. A relative custom location
+   resolves against the project's directory, as Xcode does, and holds
+   an unhashed `<ProjectName>` folder; other locations hold hashed
+   `<ProjectName>-*` folders. Both forms are matched.
+4. Check each candidate's `info.plist` `WorkspacePath`, with symlinks
+   resolved. A folder recorded for this project wins over a newer one
+   recorded for another checkout (worktrees and clones share a project
+   name). A folder with no record is used only if no folder matches.
+   If every folder belongs to another checkout, nothing is returned
+   rather than another checkout's index.
+5. Among the remaining folders, pick the most recently modified.
 
 ## USR-first lookups
 

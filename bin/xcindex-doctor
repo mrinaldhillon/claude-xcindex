@@ -192,8 +192,10 @@ if [[ -z "$PROJECT" ]]; then
     # *.xcodeproj: find emits it in traversal order, so it can shadow a real
     # root workspace that sorts later — and its basename ("project") then
     # poisons the DerivedData container lookup below.
-    for d in "$(pwd)" "$(dirname "$(pwd)")"; do
-        if [[ "$d" == "$(pwd)" ]]; then depth=2; else depth=1; fi
+    # Physical CWD: find does not descend into a symlinked starting point.
+    here=$(pwd -P)
+    for d in "$here" "$(dirname "$here")"; do
+        if [[ "$d" == "$here" ]]; then depth=2; else depth=1; fi
         for ext in xcworkspace xcodeproj; do
             found=$(find "$d" -maxdepth "$depth" -name "*.$ext" ! -path "*/Pods/*" ! -path "*/.git/*" ! -path "*.xcodeproj/*" 2>/dev/null | head -1)
             if [[ -n "$found" ]]; then
@@ -218,6 +220,20 @@ pass "Project: $PROJECT"
 section "Index store"
 
 project_name=$(basename "$PROJECT" | sed 's/\.[^.]*$//')
+
+# physical <path>: resolve symlinks in the directory part (and make a relative
+# --project absolute). Xcode records real, absolute paths in info.plist, so
+# both sides of the WorkspacePath comparison below go through this. Mirrors
+# hooks/session-start.sh#physical.
+physical() {
+    local dir
+    if dir=$(cd -P "$(dirname "$1")" 2>/dev/null && pwd -P); then
+        printf '%s/%s' "${dir%/}" "$(basename "$1")"
+    else
+        printf '%s' "$1"
+    fi
+}
+project_real=$(physical "$PROJECT")
 dd_default_base="$HOME/Library/Developer/Xcode/DerivedData"
 custom=$(defaults read com.apple.dt.Xcode IDECustomDerivedDataLocation 2>/dev/null || true)
 dd_custom_base=""
@@ -252,9 +268,9 @@ while IFS= read -r c; do
         continue
     fi
 
-    ws_stripped="${ws%/project.xcworkspace}"
+    ws_stripped=$(physical "${ws%/project.xcworkspace}")
 
-    if [[ "$ws_stripped" == "$PROJECT" || "$ws" == "$PROJECT" ]]; then
+    if [[ "$ws_stripped" == "$project_real" || "$(physical "$ws")" == "$project_real" ]]; then
         dd_dir="$c"
         break
     fi

@@ -98,8 +98,10 @@ Hooks **warn, never act** — no automatic builds. This is deliberate.
 ### DerivedData resolution
 
 `DerivedDataLocator` (Swift) resolves in this order: an explicit
-`indexStorePath` wins outright; otherwise it checks for a custom
-`IDECustomDerivedDataLocation` from Xcode defaults (absolute, or relative
+`indexStorePath` wins outright; a directory `projectPath` resolves to the
+`.xcworkspace`/`.xcodeproj` inside it (workspace preferred; a bundle-less
+directory, e.g. a SwiftPM package, keeps its own name); it then checks for
+a custom `IDECustomDerivedDataLocation` from Xcode defaults (absolute, or relative
 resolved against the project's own directory) plus the default
 `~/Library/Developer/Xcode/DerivedData/` root, and matches both
 `<ProjectName>` and `<ProjectName>-*` containers under whichever root(s)
@@ -107,8 +109,12 @@ apply. Each candidate container is verified against its `info.plist`
 `WorkspacePath` — provenance beats mtime, so a container whose
 `WorkspacePath` doesn't match the project is refused even if it's the most
 recently modified; a mismatch-only candidate set yields no match rather than
-a wrong one. `hooks/session-start.sh` and `bin/xcindex-doctor` mirror the
-same logic in bash so they can warn or diagnose before any MCP call.
+a wrong one. `WorkspacePath` comparisons resolve symlinks on both sides,
+since Xcode records real paths. `hooks/session-start.sh` and
+`bin/xcindex-doctor` mirror the same logic in bash so they can warn or
+diagnose before any MCP call; both discover the project from the physical
+CWD (BSD `find` does not descend into a symlinked starting directory), while
+the session state file stays keyed on the raw CWD.
 
 ## Plugin packaging
 

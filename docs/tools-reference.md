@@ -17,7 +17,8 @@ Every tool needs to find the `Index.noindex/DataStore` directory
 somehow. Three ways to tell it which:
 
 - `projectPath: string` — absolute path to a `.xcodeproj` or
-  `.xcworkspace`. The plugin derives the DerivedData location
+  `.xcworkspace`, or to the directory containing one (a workspace is
+  preferred over a project). The plugin derives the DerivedData location
   automatically (see [how-it-works.md](how-it-works.md#deriveddata-resolution)).
 - `indexStorePath: string` — absolute path to the DataStore directory.
   Overrides `projectPath`. Useful in CI or when you've built with

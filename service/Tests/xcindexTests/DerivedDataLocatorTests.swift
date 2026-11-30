@@ -3,7 +3,7 @@ import Testing
 @testable import xcindex
 
 // Fixtures use a coordinate tuple for readability; relax for this test file.
-// swiftlint:disable large_tuple
+// swiftlint:disable large_tuple type_body_length
 
 /// Covers the resolution branches of `DerivedDataLocator`:
 ///   1. Explicit `indexStorePath` wins and short-circuits everything else.
@@ -324,6 +324,115 @@ struct DerivedDataLocatorTests {
 
         #expect(resolved.contains("MyApp-new"))
     }
+
+    // MARK: - Symlinks and directory projectPath (ported from upstream c19bc1d)
+
+    @Test("WorkspacePath comparison resolves symlinks")
+    func workspacePathSymlinks() throws {
+        // ~/dev symlinked to another volume is common; Xcode records the
+        // real path, Claude may pass the link.
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        let real = root.appendingPathComponent("real")
+        let link = root.appendingPathComponent("link")
+        try fm.createDirectory(at: real.appendingPathComponent("MyApp.xcodeproj"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: link, withDestinationURL: real)
+
+        let dd = root.appendingPathComponent("DerivedData")
+        try makeContainer(
+            dd.appendingPathComponent("MyApp-mine"),
+            withIndexStore: true,
+            workspacePath: real.appendingPathComponent("MyApp.xcodeproj").path,
+            daysAgo: 5
+        )
+        // Newer, but owned by another checkout: must lose to the verified one,
+        // which only verifies if the symlinked projectPath is resolved.
+        try makeContainer(
+            dd.appendingPathComponent("MyApp-other"),
+            withIndexStore: true,
+            workspacePath: root.appendingPathComponent("other/MyApp.xcodeproj").path,
+            daysAgo: 0
+        )
+
+        let resolved = try DerivedDataLocator.indexStorePath(
+            projectPath: link.appendingPathComponent("MyApp.xcodeproj").path,
+            indexStorePath: nil,
+            derivedDataBaseOverride: dd,
+            customLocation: .none
+        )
+        #expect(resolved.contains("MyApp-mine"))
+    }
+
+    @Test("a directory projectPath resolves to the project bundle inside it")
+    func directoryResolvesToProject() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = root.appendingPathComponent("my-app")
+        let xcodeproj = repo.appendingPathComponent("MyApp.xcodeproj")
+        try FileManager.default.createDirectory(
+            at: xcodeproj.appendingPathComponent("project.xcworkspace"),
+            withIntermediateDirectories: true
+        )
+
+        let dd = root.appendingPathComponent("DerivedData")
+        try makeContainer(
+            dd.appendingPathComponent("MyApp-hash"),
+            withIndexStore: true,
+            workspacePath: xcodeproj.path
+        )
+
+        let resolved = try DerivedDataLocator.indexStorePath(
+            projectPath: repo.path,
+            indexStorePath: nil,
+            derivedDataBaseOverride: dd,
+            customLocation: .none
+        )
+        #expect(resolved.contains("MyApp-hash"))
+    }
+
+    @Test("a directory projectPath prefers .xcworkspace over .xcodeproj")
+    func directoryPrefersWorkspace() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = root.appendingPathComponent("repo")
+        let fm = FileManager.default
+        try fm.createDirectory(at: repo.appendingPathComponent("App.xcodeproj"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: repo.appendingPathComponent("Suite.xcworkspace"), withIntermediateDirectories: true)
+
+        let dd = try makeDerivedDataBase(base: root.appendingPathComponent("DerivedData"), projects: [
+            ("App-hash", daysAgo: 0, withIndexStore: true),
+            ("Suite-hash", daysAgo: 1, withIndexStore: true)
+        ])
+
+        let resolved = try DerivedDataLocator.indexStorePath(
+            projectPath: repo.path,
+            indexStorePath: nil,
+            derivedDataBaseOverride: dd,
+            customLocation: .none
+        )
+        #expect(resolved.contains("Suite-hash"))
+    }
+
+    @Test("a directory with no project bundle keeps its own name (SwiftPM package)")
+    func directoryWithoutProjectUsesBasename() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pkg = root.appendingPathComponent("Pkg")
+        try FileManager.default.createDirectory(at: pkg, withIntermediateDirectories: true)
+
+        let dd = try makeDerivedDataBase(base: root.appendingPathComponent("DerivedData"), projects: [
+            ("Pkg-hash", daysAgo: 0, withIndexStore: true)
+        ])
+
+        let resolved = try DerivedDataLocator.indexStorePath(
+            projectPath: pkg.path,
+            indexStorePath: nil,
+            derivedDataBaseOverride: dd,
+            customLocation: .none
+        )
+        #expect(resolved.contains("Pkg-hash"))
+    }
 }
 
 // MARK: - Fixture helpers
@@ -417,4 +526,4 @@ private func makeContainer(
     try fm.setAttributes([.modificationDate: mtime], ofItemAtPath: url.path)
 }
 
-// swiftlint:enable large_tuple
+// swiftlint:enable large_tuple type_body_length

@@ -4,7 +4,10 @@ import Foundation
 ///
 /// Strategy:
 ///  1. If `indexStorePath` is provided directly, use it.
-///  2. Derive the project name from `projectPath` (basename without extension).
+///  2. A directory `projectPath` resolves to the .xcworkspace/.xcodeproj
+///     inside it (workspace preferred); one without a bundle (a SwiftPM
+///     package) keeps its own name. Derive the project name from the
+///     result (basename without extension).
 ///  3. Build an ordered, deduplicated list of base directories to scan:
 ///     the user's custom `IDECustomDerivedDataLocation` (absolute as-is,
 ///     relative resolved against the project's directory), followed by the
@@ -17,9 +20,11 @@ import Foundation
 ///  5. Each candidate's `info.plist` records the `WorkspacePath` it was
 ///     built from. Candidates are classified verified (matches
 ///     `projectPath`), unknown (no readable provenance), or mismatch
-///     (belongs to a different workspace). Verified candidates are
-///     preferred over unknown ones; if only mismatches exist, resolution
-///     is refused rather than silently picking a sibling checkout's data.
+///     (belongs to a different workspace). Paths are compared after
+///     resolving symlinks, since Xcode records real paths and callers may
+///     pass a symlinked one. Verified candidates are preferred over unknown
+///     ones; if only mismatches exist, resolution is refused rather than
+///     silently picking a sibling checkout's data.
 ///  6. Among the chosen pool, return the most recently modified candidate
 ///     with an `Index.noindex/DataStore`.
 enum DerivedDataLocator {
@@ -56,7 +61,7 @@ enum DerivedDataLocator {
             throw LocatorError.noProjectPath
         }
 
-        let projectURL = URL(fileURLWithPath: projectPath)
+        let projectURL = resolveProjectBundle(URL(fileURLWithPath: projectPath))
         let projectName = projectURL.deletingPathExtension().lastPathComponent
         let projectDir = projectURL.deletingLastPathComponent()
 
@@ -76,7 +81,7 @@ enum DerivedDataLocator {
             throw LocatorError.noDerivedData(projectName, scannedBases.joined(separator: ", "))
         }
 
-        let pool = try selectPool(candidates: candidates, projectPath: projectPath)
+        let pool = try selectPool(candidates: candidates, projectPath: projectURL.path)
 
         let sorted = try pool.sorted { lhs, rhs in
             let dateA = try lhs.resourceValues(forKeys: [.contentModificationDateKey])
@@ -146,6 +151,27 @@ enum DerivedDataLocator {
             return unknown
         }
         throw LocatorError.noMatchingWorkspace(projectPath, mismatched.map(\.path))
+    }
+
+    // MARK: - Project resolution
+
+    /// Maps a plain directory to the Xcode bundle it contains, preferring a
+    /// workspace, so a repo directory finds the same DerivedData as its
+    /// project. Bundles, files, and bundle-less directories pass through
+    /// unchanged.
+    private static func resolveProjectBundle(_ url: URL) -> URL {
+        guard !["xcodeproj", "xcworkspace"].contains(url.pathExtension),
+              let children = try? FileManager.default.contentsOfDirectory(
+                  at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
+              )
+        else { return url }
+        for ext in ["xcworkspace", "xcodeproj"] {
+            if let match = children.filter({ $0.pathExtension == ext })
+                .min(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                return match
+            }
+        }
+        return url
     }
 
     // MARK: - Base directory resolution
@@ -239,8 +265,10 @@ enum DerivedDataLocator {
         return .mismatch
     }
 
+    /// Standardized and symlink-resolved, applied to both sides of every
+    /// provenance comparison so they normalize identically.
     private static func standardizedPath(_ path: String) -> String {
-        URL(fileURLWithPath: path).standardizedFileURL.path
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     }
 
     // MARK: - Errors

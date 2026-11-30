@@ -305,4 +305,46 @@ case "$output" in
 esac
 ok 'project found in the parent → stale scan covers the whole project root'
 
+# write_owner <derived_data_folder> <workspace_path>: Xcode's info.plist record.
+write_owner() {
+    plutil -create xml1 "$1/info.plist"
+    plutil -insert WorkspacePath -string "$2" "$1/info.plist"
+}
+
+# ── Case 12: symlinked CWD + worktrees sharing a name → this checkout's folder ─
+# The other checkout's folder is newer; recency alone would pick it. Run via a
+# symlink to the project dir, since Xcode records the real path. (Ported from
+# upstream c19bc1d.)
+home12="$root/home12"
+dd12="$home12/Library/Developer/Xcode/DerivedData"
+p12="$root/case12/Wt"
+mkdir -p "$p12/Wt.xcodeproj/project.xcworkspace" \
+         "$dd12/Wt-mine/Index.noindex/DataStore" "$dd12/Wt-other/Index.noindex/DataStore"
+ln -s "$p12" "$root/case12/link"
+write_owner "$dd12/Wt-mine" "$(cd -P "$p12" && pwd -P)/Wt.xcodeproj"
+write_owner "$dd12/Wt-other" "$root/case12/Wt.worktree/Wt.xcodeproj"
+touch -t 200001010000 "$dd12/Wt-mine/Index.noindex/DataStore" "$dd12/Wt-mine"
+touch -t 200101010000 "$dd12/Wt-other/Index.noindex/DataStore"
+run_hook "$root/case12/link" "$home12"
+[[ "$status" -eq 0 ]] || fail "case12: expected exit 0, got $status (output: '$output')"
+case "$output" in
+    *"for Wt (last built 2000-01-01"*) ;;
+    *) fail "case12: expected this checkout's index (built 2000-01-01), got: '$output'" ;;
+esac
+ok "symlinked CWD: the same-named DerivedData folder whose WorkspacePath matches wins"
+
+# ── Case 13: only another checkout's folder exists → no index, not its index ──
+home13="$root/home13"
+dd13="$home13/Library/Developer/Xcode/DerivedData"
+p13="$root/case13/Wt"
+mkdir -p "$p13/Wt.xcodeproj/project.xcworkspace" "$dd13/Wt-other/Index.noindex/DataStore"
+write_owner "$dd13/Wt-other" "$root/case13/Wt.worktree/Wt.xcodeproj"
+run_hook "$p13" "$home13"
+[[ "$status" -eq 0 ]] || fail "case13: expected exit 0, got $status (output: '$output')"
+case "$output" in
+    *"No Xcode index found for Wt"*) ;;
+    *) fail "case13: another checkout's index must not be used, got: '$output'" ;;
+esac
+ok "a DerivedData folder owned by another checkout is never used"
+
 printf '\nAll %d session-start hook checks passed.\n' "$PASS"
