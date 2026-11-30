@@ -11,6 +11,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- The post-edit and pre-grep hooks now read the JSON envelope Claude Code
+  sends on stdin, with the tool's arguments under `tool_input`. They read
+  `$CLAUDE_TOOL_INPUT` and top-level keys instead, which Claude Code does not
+  send, so in real sessions no edit was ever recorded for stale-tracking and
+  the Swift-grep nudge never fired; the tests fed the same wrong shape and
+  passed. post-edit's note is now emitted as `additionalContext`, the field
+  that reaches Claude. (Upstream `6ba330f`.)
+- session-start and `xcindex-doctor` search the parent directory one level
+  deep, not two, so a sibling repo's project (`~/dev/OtherApp/OtherApp.xcodeproj`)
+  is no longer adopted. When the project is found in the parent, the stale
+  scan covers the whole project root. (Upstream `6ba330f`.)
+- `runCommand` drains the child's stdout before waiting for exit and discards
+  stderr, so a child writing more than the ~64 KB pipe buffer can no longer
+  hang a request. (Upstream `5a2fa35`.)
+- DerivedData lookup resolves symlinks on both sides of the `WorkspacePath`
+  comparison, and a directory `projectPath` resolves to the `.xcworkspace` or
+  `.xcodeproj` inside it. session-start and the doctor discover the project
+  from the physical CWD, so index lookup and project discovery work through
+  a symlinked project directory, and the doctor now accepts a relative
+  `--project`. Not covered: session edit tracking still compares raw paths,
+  so under a symlinked project directory the per-file stale warnings may not
+  fire (unchanged by this release). (Ported from upstream `c19bc1d` onto the
+  fork's locator.)
+
 - The four `swift-*` skills no longer carry their when-to-use guidance in
   frontmatter. Claude Code appends `when_to_use` to a skill's description in
   the skill listing, and a plugin's skill listing is in every session's
@@ -22,6 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   hook still names the four skills on a Swift grep. Measured with
   `claude --plugin-dir . plugin details xcindex` on Claude Code 2.1.314:
   always-on ~1,645 → ~480 tokens.
+
+### Changed
+- `xcindex-doctor`'s freshness check runs the same single `find -newer` as the
+  session-start hook, against the same newest-write reference, and prunes
+  vendored trees. Measured on a project with SwiftPM checkouts under
+  `.build/`: 68 s → 1 s, and 9 false-stale files → 0, matching the hook.
 
 ### Added
 - `scripts/set-plugin-version.sh` refuses to move `plugin.json`'s version
