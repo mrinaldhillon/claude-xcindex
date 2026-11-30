@@ -303,7 +303,7 @@ while IFS= read -r d; do
 done < <(find "$index_store" -type d 2>/dev/null)
 
 # /usr/bin/stat explicitly: a GNU coreutils `stat` earlier on PATH reads
-# `-f` as --file-system, breaking both the date and the epoch math below.
+# `-f` as --file-system and prints filesystem stats instead of the date.
 index_mtime_human=$(/usr/bin/stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$fresh_ref" 2>/dev/null || echo "unknown")
 pass "Index store: $index_store"
 pass "Last indexed: $index_mtime_human"
@@ -312,21 +312,21 @@ pass "Last indexed: $index_mtime_human"
 
 section "Freshness"
 
-index_epoch=$(/usr/bin/stat -f "%m" "$fresh_ref" 2>/dev/null || echo 0)
 project_dir=$(dirname "$PROJECT")
-stale=0
-# Pre-flight the traversal so a vanished/denied path fails loudly
-# rather than silently reporting 0 stale files. The main loop below
-# still redirects errors to /dev/null so mid-traversal transients
-# (file deleted between readdir + stat) don't spam the terminal.
-if ! find "$project_dir" -name "*.swift" -not -path "*/.git/*" -not -path "*/DerivedData/*" -print0 >/dev/null 2>&1; then
+# Same scan as hooks/session-start.sh, against the same $fresh_ref: find
+# compares mtimes itself (a stat fork per file took ~2 min on a 43k-file repo)
+# and vendored trees are pruned, since an Xcode build would not refresh them.
+# A non-zero find exit (vanished or denied path) fails loudly rather than
+# reporting a partial count as fresh.
+if ! stale_list=$(find "$project_dir" \
+        \( -name .git -o -name .build -o -name Pods -o -name node_modules \
+           -o -name DerivedData \) -prune -o \
+        -type f -name "*.swift" -newer "$fresh_ref" -print 2>/dev/null); then
     fail "find traversal of $project_dir failed." \
          "Check permissions and retry; freshness results may be incomplete."
 else
-    while IFS= read -r -d '' f; do
-        file_epoch=$(/usr/bin/stat -f "%m" "$f" 2>/dev/null || echo 0)
-        (( file_epoch > index_epoch )) && stale=$((stale + 1))
-    done < <(find "$project_dir" -name "*.swift" -not -path "*/.git/*" -not -path "*/DerivedData/*" -print0 2>/dev/null)
+    stale=0
+    [[ -n "$stale_list" ]] && stale=$(printf '%s\n' "$stale_list" | wc -l | tr -d ' ')
 
     if (( stale == 0 )); then
         pass "No Swift files newer than the index."
