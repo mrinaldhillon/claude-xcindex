@@ -146,8 +146,9 @@ actor RequestProcessor {
                 projectPath: request.projectPath,
                 indexStorePath: request.indexStorePath
             )
-            let querier = try await querierForStore(storePath)
+            let querier = try await querierForStore(storePath, projectPath: request.projectPath)
             var status = querier.status(storePath: storePath)
+            status.additionalStores = querier.stores.dropFirst().map(\.path)
             if let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: storePath) {
                 status.projectRoot = root
                 status.uncoveredFiles = querier.uncoveredSources(under: root).map { Coverage.relative($0, to: root) }
@@ -412,7 +413,7 @@ extension RequestProcessor {
                 projectPath: projectPath,
                 indexStorePath: indexStorePath
             )
-            _ = try await querierForStore(storePath)
+            _ = try await querierForStore(storePath, projectPath: projectPath)
             return true
         } catch {
             return false
@@ -426,26 +427,47 @@ extension RequestProcessor {
             projectPath: request.projectPath,
             indexStorePath: request.indexStorePath
         )
-        return try await querierForStore(storePath)
+        return try await querierForStore(storePath, projectPath: request.projectPath)
     }
 
-    /// The cached querier for a store, refreshed against the store and the
-    /// sources, or a new one. Opening awaits the unit reader, and the actor
-    /// takes other requests meanwhile, so the cache is checked again before a
-    /// second querier is built for the same store.
-    private func querierForStore(_ storePath: String) async throws -> IndexQuerier {
+    /// The cached querier for a store, or a new one, with the project's local
+    /// package stores attached and every store refreshed against the sources.
+    /// Opening awaits the unit reader, and the actor takes other requests
+    /// meanwhile, so the cache is checked again before a second querier is
+    /// built for the same store.
+    private func querierForStore(_ storePath: String, projectPath: String? = nil) async throws -> IndexQuerier {
+        let querier: IndexQuerier
         if let cached = querierCache[storePath] {
-            try cached.refresh()
-            return cached
+            querier = cached
+        } else {
+            let reader = try await UnitReader.open(storePath: storePath, libraryPath: indexStoreLibraryPath())
+            if let cached = querierCache[storePath] {
+                querier = cached
+            } else {
+                querier = try IndexQuerier(storePath: storePath, reader: reader)
+                querierCache[storePath] = querier
+            }
         }
-        let reader = try await UnitReader.open(storePath: storePath, libraryPath: indexStoreLibraryPath())
-        if let cached = querierCache[storePath] {
-            try cached.refresh()
-            return cached
+        if let root = Coverage.projectRoot(projectPath: projectPath, storePath: storePath) {
+            await attachPackageStores(to: querier, under: root)
         }
-        let querier = try IndexQuerier(storePath: storePath, reader: reader)
-        querierCache[storePath] = querier
+        try querier.refresh()
         return querier
+    }
+
+    /// Attach the local package stores under `root` that the querier does not
+    /// read yet. A store that cannot be opened is skipped and said on stderr;
+    /// the answer then comes from the stores that could.
+    private func attachPackageStores(to querier: IndexQuerier, under root: String) async {
+        let attached = Set(querier.stores.map { IndexQuerier.canonical($0.path) })
+        for path in Coverage.packageStores(under: root) where !attached.contains(IndexQuerier.canonical(path)) {
+            do {
+                let reader = try await UnitReader.open(storePath: path, libraryPath: indexStoreLibraryPath())
+                try querier.addStore(path: path, reader: reader)
+            } catch {
+                FileHandle.standardError.write(Data("xcindex: skipping package store \(path): \(error)\n".utf8))
+            }
+        }
     }
 
     private func lspClient(for workspaceRoot: URL) async throws -> LSPClient {

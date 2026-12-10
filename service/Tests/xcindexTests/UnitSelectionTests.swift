@@ -76,4 +76,28 @@ struct UnitSelectionTests {
         )
         #expect(picked == ["a-new.o", "b-old.o"])
     }
+
+    @Test("across stores, one store's older unit does not answer beside another's current one")
+    func acrossStoresOlderDropped() {
+        let xcode = UnitTable(units: [Self.unit("xcode.o", main: "/A.swift", at: 30)])
+        let package = UnitTable(units: [Self.unit("package.o", main: "/A.swift", at: 10)])
+        let picked = UnitTable.selected(across: [xcode, package]) { _ in Self.base.addingTimeInterval(20) }
+        #expect(picked == [["xcode.o"], []])
+    }
+
+    @Test("across stores, a file only one store holds answers from it")
+    func acrossStoresOnlyOneHolds() {
+        let xcode = UnitTable(units: [Self.unit("app.o", main: "/App.swift", at: 30)])
+        let package = UnitTable(units: [Self.unit("tests.o", main: "/Tests.swift", module: "AppTests", at: 30)])
+        let picked = UnitTable.selected(across: [xcode, package]) { _ in Self.base.addingTimeInterval(20) }
+        #expect(picked == [["app.o"], ["tests.o"]])
+    }
+
+    @Test("across stores, when every unit is older than the source, the newest of them answers")
+    func acrossStoresNewestWhenAllOlder() {
+        let xcode = UnitTable(units: [Self.unit("xcode.o", main: "/A.swift", at: 10)])
+        let package = UnitTable(units: [Self.unit("package.o", main: "/A.swift", at: 15)])
+        let picked = UnitTable.selected(across: [xcode, package]) { _ in Self.base.addingTimeInterval(20) }
+        #expect(picked == [[], ["package.o"]])
+    }
 }

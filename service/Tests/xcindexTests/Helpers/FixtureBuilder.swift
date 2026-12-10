@@ -99,12 +99,14 @@ enum FixtureBuilder {
     ///     source file a second unit, as a simulator or device variant does in
     ///     an Xcode store.
     ///   - sdk: The `xcrun` SDK name the triple needs (`iphonesimulator`).
+    ///   - buildTests: Also build (and so index) the package's test targets.
     static func buildSPMIndex(
         packagePath: URL,
         sourceDir: URL,
         reuseScratch: URL?,
         triple: String? = nil,
-        sdk: String? = nil
+        sdk: String? = nil,
+        buildTests: Bool = false
     ) throws -> BuiltIndex {
         let scratch: URL
         if let reuseScratch {
@@ -131,6 +133,7 @@ enum FixtureBuilder {
             // Swift 6.4's swiftbuild backend skips indexing unless asked.
             "--enable-index-store"
         ] + (triple.map { ["--triple", $0] } ?? []) + (sdk.map { try ["--sdk", sdkPath($0)] } ?? [])
+            + (buildTests ? ["--build-tests"] : [])
 
         // Drain stdout/stderr concurrently. Without this, big builds
         // (TCA with macro deps) overflow the 16KB pipe buffer and
