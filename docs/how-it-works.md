@@ -77,6 +77,21 @@ newer unit, with nothing to reset between sessions.
 
 **Warn, never act.** The plugin does not trigger builds on your behalf.
 
+## The lookup database
+
+IndexStoreDB builds a lookup database (LMDB) from each store, under
+`$TMPDIR/xcindex-db-<last 60 characters of the store path>/v13/`. Each
+server process works in a folder of its own, `p<pid>-<random>`, named after
+its operating-system process ID, so two sessions' servers never write to one
+database. When a server shuts down (Claude Code closes its input, or it gets
+SIGINT or SIGTERM), it closes its databases and IndexStoreDB moves each to
+`saved`. The next server takes `saved` over and imports only the units that
+changed, instead of building it again from the whole store: on the audited
+project, a start went from about 5–7 s to 0.8 s. Folders of processes that
+are no longer running are removed by IndexStoreDB at the next open. Which
+units answer is decided anew by every process, so a saved database never
+answers from a unit the current one did not choose.
+
 ## What the index does not cover
 
 Xcode indexes what its schemes build. A Swift file outside every target it

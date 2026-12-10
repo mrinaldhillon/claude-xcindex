@@ -91,6 +91,8 @@ after that await before a second querier is built. Every query first calls
 directory changed and registers, drops or re-imports what changed; IndexStoreDB
 is opened with `listenToUnitEvents: false`, so this is the only way it sees
 new units.
+`RequestProcessor.shutdownAll()` (EOF, SIGINT, SIGTERM) drops the queriers so
+IndexStoreDB closes each database and saves it for the next start.
 
 ### Freshness model
 
