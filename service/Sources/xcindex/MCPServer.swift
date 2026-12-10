@@ -97,8 +97,7 @@ private enum ToolDefinitions {
 
     static let findReferences = Tool(
         name: "find_references",
-        description:
-        "Find every occurrence of a Swift/ObjC symbol in Xcode's pre-built semantic index. " +
+        description: "Find every occurrence of a Swift/ObjC symbol in Xcode's pre-built semantic index. " +
             "Returns exact file+line+column+role for each reference — no false positives from " +
             "comments, strings, or same-named symbols in other modules. " +
             "Call find_symbol first if you need to disambiguate overloads. " +
@@ -123,8 +122,7 @@ private enum ToolDefinitions {
 
     static let findSymbol = Tool(
         name: "find_symbol",
-        description:
-        "Look up a symbol by name and return its kind, language, USR, and definition location. " +
+        description: "Look up a symbol by name and return its kind, language, USR, and definition location. " +
             "Use this BEFORE find_references or find_definition to disambiguate " +
             "overloaded names (e.g. multiple types named 'Delegate' in different modules). " +
             "Returns one result per distinct symbol that exactly matches the name.",
@@ -143,8 +141,7 @@ private enum ToolDefinitions {
 
     static let findDefinition = Tool(
         name: "find_definition",
-        description:
-        "Return the canonical definition site (file + line) for a symbol identified by USR. " +
+        description: "Return the canonical definition site (file + line) for a symbol identified by USR. " +
             "Use after find_symbol to jump to the declaration. " +
             "More precise than text search because it uses the semantic USR, not the symbol name.",
         inputSchema: Schema.object(
@@ -159,8 +156,7 @@ private enum ToolDefinitions {
 
     static let findOverrides = Tool(
         name: "find_overrides",
-        description:
-        "Find all classes or structs that override a given method or property. " +
+        description: "Find all classes or structs that override a given method or property. " +
             "Essential before changing a method signature in a base class. " +
             "Pass the USR from find_symbol for the base method.",
         inputSchema: Schema.object(
@@ -175,8 +171,7 @@ private enum ToolDefinitions {
 
     static let findConformances = Tool(
         name: "find_conformances",
-        description:
-        "Find all types that conform to a Swift protocol. " +
+        description: "Find all types that conform to a Swift protocol. " +
             "Pass the protocol's USR from find_symbol. " +
             "More reliable than searching for ': ProtocolName' in source — handles type aliases and " +
             "retroactive conformances declared in other files.",
@@ -192,8 +187,7 @@ private enum ToolDefinitions {
 
     static let blastRadius = Tool(
         name: "blast_radius",
-        description:
-        "Given a source file path, return the minimal set of files you need to read before " +
+        description: "Given a source file path, return the minimal set of files you need to read before " +
             "editing it: direct dependents (files that call its symbols), one hop of transitive " +
             "callers, and the covering test files. " +
             "Call this BEFORE reading files when the user asks 'what does this file affect?' or " +
@@ -214,8 +208,7 @@ private enum ToolDefinitions {
 
     static let status = Tool(
         name: "status",
-        description:
-        "Check the freshness of the Xcode index for a project. " +
+        description: "Check the freshness of the Xcode index for a project. " +
             "Returns the index store path, its last-write timestamp, and any files edited " +
             "through Claude Code this session. It does NOT compare source mtimes against the " +
             "index, and the session edit list is cleared at every session start — so an empty " +
@@ -236,8 +229,7 @@ private enum ToolDefinitions {
 
     static let planRename = Tool(
         name: "plan_rename",
-        description:
-        "Build a semantic rename plan for a Swift/ObjC symbol. Returns every " +
+        description: "Build a semantic rename plan for a Swift/ObjC symbol. Returns every " +
             "reference site (including overrides) grouped by confidence tier: " +
             "green-indexstore for direct refs, yellow-disagreement for " +
             "operator/subscript/label cases whose range end cannot be verified " +

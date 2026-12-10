@@ -55,7 +55,7 @@ struct DerivedDataLocatorTests {
     // MARK: - Missing inputs
 
     @Test("missing both projectPath and indexStorePath throws noProjectPath")
-    func bothMissing() throws {
+    func bothMissing() {
         let thrown = #expect(throws: DerivedDataLocator.LocatorError.self) {
             _ = try DerivedDataLocator.indexStorePath(
                 projectPath: nil,
