@@ -102,4 +102,24 @@ struct CurrentUnitsTests {
         #expect(Self.refLines(refs, in: "AppDelegate.swift").isEmpty)
         #expect(!Self.refLines(refs, in: "UserService.swift").isEmpty)
     }
+
+    @Test("a unit file that cannot be read does not stop the index from answering")
+    func unreadableUnitIsSkipped() async throws {
+        // A crash mid-write, or a unit Xcode removes between listing and
+        // reading, leaves a unit the reader cannot parse. The other units
+        // must still answer, at open and later.
+        let package = try FixtureBuilder.copyCanaryPackage()
+        defer { try? FileManager.default.removeItem(at: package) }
+        let sources = package.appendingPathComponent("Sources/CanaryApp")
+        let built = try FixtureBuilder.buildSPMIndex(packagePath: package, sourceDir: sources, reuseScratch: nil)
+        defer { built.cleanup() }
+        let units = URL(fileURLWithPath: built.storePath).appendingPathComponent("v5/units")
+        try Data("not a unit".utf8).write(to: units.appendingPathComponent("Truncated.o-0000000000000"))
+
+        let refs = await RequestProcessor().handle(Request(
+            op: "findRefs", indexStorePath: built.storePath, symbolName: "fetchUser(id:)"
+        ))
+        #expect(refs.error == nil)
+        #expect(Self.refLines(refs, in: "UserService.swift") == [Self.fetchUserLine])
+    }
 }
