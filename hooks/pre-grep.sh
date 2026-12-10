@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # xcindex: pre-grep hook (PreToolUse: Grep)
 #
-# When Claude is about to grep Swift/ObjC source, surface a one-line
-# reminder that xcindex_* tools are semantic — no false positives from
-# comments, strings, or similarly-named symbols in other modules.
+# When Claude is about to grep Swift/ObjC source, mention the xcindex MCP
+# tools for symbol questions, and what the index does not hold: it has no
+# entries for files outside the Xcode build (a local package's tests, for
+# one), so a word search is still how to find every use of a name.
 #
 # Fires only when the Grep call has an explicit Swift/ObjC signal
 # (glob ending in .swift/.m/.mm, type=swift, or a path ending in one of
@@ -42,7 +43,7 @@ cat <<'JSON'
 {
   "hookSpecificOutput": {
     "hookEventName": "PreToolUse",
-    "additionalContext": "[xcindex] Grep on Swift/ObjC source. For symbol-level questions (definitions, callers, references, overrides, conformances, file blast-radius) the xcindex MCP tools and skills give semantic results — no false positives from comments, strings, or similarly-named symbols in other modules. Skills available: swift-find-references (callers of a symbol), swift-blast-radius (file-level dependents + covering tests), swift-refactor-plan (preview a rename or refactor before committing), swift-rename-symbol (execute a committed rename). Continue with Grep only if this is a true text search (TODO comments, log messages, string literals)."
+    "additionalContext": "[xcindex] Grep on Swift/ObjC source. To learn what a name is (its definition, kind, overrides, conformances, a file's dependents), the xcindex MCP tools (find_symbol, find_references, find_definition, blast_radius) answer from Xcode's index; skills: swift-find-references, swift-blast-radius, swift-refactor-plan, swift-rename-symbol. The index has no entries for files outside the Xcode build (a local package's tests, for one) and may lag recent edits, so a word search is still how to find every use of a name."
   }
 }
 JSON

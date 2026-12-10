@@ -6,7 +6,7 @@
 #    hooks/post-edit.sh).
 # 2. If a .xcodeproj / .xcworkspace lives in the current working directory,
 #    check its index freshness and emit a short note so Claude knows whether
-#    to trust xcindex_* results.
+#    to trust the xcindex MCP tools' results.
 #
 # Exit 0 always — a missing index is informative, not fatal.
 
@@ -19,7 +19,7 @@ set -euo pipefail
 # the freshness note never prints, and a silent success looks identical to "all
 # clear." Emit one diagnostic line so the user knows the freshness signal is
 # unreliable rather than absent-by-success, then still exit 0.
-trap 'rc=$?; if [[ $rc -ne 0 ]]; then echo "[xcindex] session-start hook exited unexpectedly (code $rc); skipping freshness note — xcindex_* results may be stale."; fi; exit 0' EXIT
+trap 'rc=$?; if [[ $rc -ne 0 ]]; then echo "[xcindex] session-start hook exited unexpectedly (code $rc); skipping freshness note — xcindex MCP tool results may be stale."; fi; exit 0' EXIT
 
 CWD="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 
@@ -145,7 +145,7 @@ fi
 
 if [[ -z "$DATA_STORE" || ! -d "$DATA_STORE/Index.noindex/DataStore" ]]; then
     echo "[xcindex] No Xcode index found for ${PROJECT_NAME}." \
-         "Build the project in Xcode to enable semantic symbol queries via xcindex_* tools."
+         "The xcindex MCP tools need one: open the project in Xcode and let it index, or build it."
     exit 0
 fi
 
@@ -209,9 +209,14 @@ done <<< "$STALE_LIST"
 # `-f` as --file-system and prints filesystem stats instead of the date.
 INDEX_DATE=$(/usr/bin/stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$FRESH_REF" 2>/dev/null || echo "unknown")
 
+# Say only what the comparison shows. "Current" overclaimed: the index can still
+# answer from older units beside the fresh ones, and it has no entries for files
+# outside the Xcode build. Xcode re-indexes edited files on its own while the
+# project is open, so no build is prescribed.
 if (( STALE_COUNT == 0 )); then
-    echo "[xcindex] Index is current for ${PROJECT_NAME} (last built ${INDEX_DATE})." \
-         "xcindex_* tools are available for semantic symbol queries."
+    echo "[xcindex] Index for ${PROJECT_NAME}: no Swift file is newer than its last write (${INDEX_DATE})." \
+         "The xcindex MCP tools (find_symbol, find_references, ...) answer from it;" \
+         "it has no entries for files outside the Xcode build, such as a local package's tests."
 else
     NAMES_JOINED=$(printf "%s, " "${STALE_FILES[@]}" | sed 's/, $//')
     ELLIPSIS=""
@@ -219,8 +224,9 @@ else
         ELLIPSIS=", ..."
     fi
     echo "[xcindex] ${STALE_COUNT} Swift file(s) newer than the index for ${PROJECT_NAME}" \
-         "(last built ${INDEX_DATE}): ${NAMES_JOINED}${ELLIPSIS}." \
-         "Build in Xcode before xcindex_* queries, or expect stale results."
+         "(last written ${INDEX_DATE}): ${NAMES_JOINED}${ELLIPSIS}." \
+         "Answers from the xcindex MCP tools may show those files' old lines until Xcode" \
+         "re-indexes them (it does so on its own while the project is open, or on a build)."
 fi
 
 exit 0

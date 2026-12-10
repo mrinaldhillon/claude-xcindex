@@ -3,8 +3,11 @@
 #
 # When Claude edits a Swift/ObjC source file, append its absolute path to
 # the session state file. The MCP server (xcindex) reads this file on each
-# query and annotates results for symbols defined in those files as "may be
-# stale since the index was last built."
+# query and annotates results that name those files as possibly stale.
+#
+# Silent on success: the stale note travels with the answers that name the
+# file, so a note per edit only repeated it (393 notes in one audited session).
+# The one note left is the failure to record, which nothing else would surface.
 #
 # State file location is derived from CLAUDE_PROJECT_DIR (or pwd) and must
 # match the path computed by service/Sources/xcindex/Freshness.swift#stateFilePath.
@@ -71,7 +74,5 @@ if [[ ! -f "$STATE_FILE" ]] || ! grep -qxF "$FILE_PATH" "$STATE_FILE" 2>/dev/nul
         exit 0
     fi
 fi
-
-emit_context "[xcindex] '${BASENAME}' was edited — xcindex results for its symbols may be stale until the project is rebuilt in Xcode."
 
 exit 0
