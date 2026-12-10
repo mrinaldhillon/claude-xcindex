@@ -15,7 +15,9 @@ subagent, and a slash command. See `README.md` for user-facing docs.
 make build                         # release build
 make build-debug                   # debug build
 make test                          # run tests
-make test_ci                       # tests as CI runs them (skips fixtures)
+make test_ci                       # tests without the external fixtures
+make ci                            # the full CI, locally (scripts/ci.sh)
+make release                       # release from origin's main (scripts/release.sh)
 make lint                          # swiftformat --lint .
 make format                        # swiftformat .
 make help                          # list all targets
@@ -24,7 +26,8 @@ cd service && swift test --filter xcindexTests.example   # single test
 ```
 
 The `Makefile` at the repo root is the canonical dev entrypoint and is what
-CI invokes. Its `build` target wraps `scripts/build.sh`, which runs
+`scripts/ci.sh` invokes; CI runs locally, as GitHub Actions is off for this
+repository. Its `build` target wraps `scripts/build.sh`, which runs
 `swift build -c release` in the `service/` directory. Re-run after
 `git pull`. The binary Claude Code launches is
 `service/.build/release/xcindex`.

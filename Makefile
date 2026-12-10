@@ -1,15 +1,16 @@
 # Developer task runner for claude-xcindex.
 #
-# This is the canonical entrypoint for working ON the project. CI
-# (.github/workflows/build.yml) calls these same targets, so what runs
-# locally matches what runs in CI.
+# This is the canonical entrypoint for working ON the project. CI runs on
+# the developer's Mac, not on GitHub: `make ci` (scripts/ci.sh) calls these
+# same targets, and `make release` (scripts/release.sh) runs CI in a fresh
+# clone before releasing.
 #
 # Scripts under scripts/ are dev-only and never ship with the plugin.
 # Distributed scripts live in hooks/ and bin/ and are not invoked here.
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build build-debug test test_ci lint format test-hooks test-scripts
+.PHONY: help build build-debug test test_ci lint format test-hooks test-scripts ci release
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -38,5 +39,12 @@ test-hooks: ## Run the bash hook regression tests
 	bash tests/hooks/test-post-edit.sh
 	bash tests/hooks/test-pre-grep.sh
 
-test-scripts: ## Run the bash regression tests for scripts/ used by the release
+test-scripts: ## Run the bash regression tests for the release scripts and the platform floor
 	bash tests/scripts/test-set-plugin-version.sh
+	bash tests/scripts/test-platform-floor.sh
+
+ci: ## Run CI locally: lint, hooks, scripts, build, tests, coverage, external fixtures
+	./scripts/ci.sh
+
+release: ## Cut a release from origin's main, locally (scripts/release.sh --help)
+	./scripts/release.sh

@@ -63,6 +63,29 @@ section() { echo; echo "== $1 =="; }
 
 # -------- checks ------------------------------------------------------------
 
+# at_least <version> <floor>: true when version >= floor (dotted numbers).
+at_least() {
+    [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" == "$2" ]]
+}
+
+MIN_VERSION="27.3"
+
+section "Platform"
+
+arch=$(uname -m)
+if [[ "$arch" == arm64 ]]; then
+    pass "Apple silicon ($arch)"
+else
+    fail "This Mac is $arch." "xcindex supports Apple silicon only; its binary is arm64."
+fi
+
+macos=$(sw_vers -productVersion 2>/dev/null || echo unknown)
+if at_least "$macos" "$MIN_VERSION"; then
+    pass "macOS $macos"
+else
+    fail "macOS $macos." "xcindex needs macOS $MIN_VERSION or later."
+fi
+
 section "Xcode"
 
 if ! command -v xcode-select >/dev/null 2>&1; then
@@ -77,7 +100,13 @@ fi
 
 if command -v xcodebuild >/dev/null 2>&1; then
     xb_version=$(xcodebuild -version 2>/dev/null | head -1)
-    pass "$xb_version"
+    xb_number=$(printf '%s' "$xb_version" | awk '{print $2}')
+    if [[ -n "$xb_number" ]] && at_least "$xb_number" "$MIN_VERSION"; then
+        pass "$xb_version"
+    else
+        fail "${xb_version:-Xcode version unknown}." \
+             "xcindex needs Xcode $MIN_VERSION or later: install it and run sudo xcode-select -s /Applications/Xcode.app"
+    fi
 else
     fail "xcodebuild not on PATH." "Install Xcode command line tools: xcode-select --install"
 fi

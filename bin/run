@@ -57,5 +57,11 @@ ensure_binary() {
     return 1
 }
 
+# The released binary is arm64 only; say so instead of failing in exec.
+if [[ "$(uname -m)" != arm64 ]]; then
+    echo "[xcindex] xcindex supports Apple silicon only (this Mac is $(uname -m))." >&2
+    exit 1
+fi
+
 ensure_binary || exit 1
 exec "$BINARY" "$@"

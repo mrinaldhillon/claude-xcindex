@@ -1,9 +1,10 @@
-// swift-tools-version: 6.1
+// swift-tools-version: 6.4
 import PackageDescription
 
 let package = Package(
     name: "xcindex",
-    platforms: [.macOS(.v14)],
+    // Floor: Xcode 27.3 (Swift 6.4) on macOS 27.3, Apple silicon only.
+    platforms: [.macOS("27.3")],
     dependencies: [
         // Follow sourcekit-lsp's main to stay wire-compatible with the
         // upstream indexstore-db pin. Previously pinned to a specific
