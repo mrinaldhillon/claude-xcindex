@@ -14,14 +14,14 @@ import Testing
 @Suite("SwiftLogCoverageHarness", .serialized)
 struct SwiftLogCoverageHarnessTests {
     @Test("swift-log fixture builds + reports per-symbol coverage (skips without checkout)")
-    func runSwiftLogCoverageHarness() throws {
+    func runSwiftLogCoverageHarness() async throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // xcindexTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // service
             .deletingLastPathComponent() // repo root
 
-        try ExternalFixtureHarness.run(
+        try await ExternalFixtureHarness.run(
             name: "swift-log",
             groundTruthURL: repoRoot.appendingPathComponent("tests/fixtures/swift-log/swift-log.json"),
             summaryURL: repoRoot.appendingPathComponent("tests/coverage/swift-log-coverage-summary.json")

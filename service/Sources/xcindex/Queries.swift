@@ -4,14 +4,32 @@ import IndexStoreDB
 // MARK: - IndexStoreDB query helpers
 
 /// Wraps IndexStoreDB to run semantic queries against Xcode's pre-built index.
+///
+/// Only the units that match the sources as they stand answer. A store keeps
+/// every unit it was ever given, one per platform variant and target, older
+/// ones beside newer ones, and IndexStoreDB answers from every unit it has
+/// loaded: an edited file answered twice, once at stale lines, and a deleted
+/// file kept answering. So the database is opened with explicit output units,
+/// and `refresh()` registers the units `UnitTable.selectedOutputFiles` picks.
+///
+/// `refresh()` also keeps the database live. With `listenToUnitEvents: false`
+/// IndexStoreDB reads the store once, at open, and this querier lives as long
+/// as the server; units Xcode wrote afterwards were never seen. Refreshing
+/// synchronously before each query, rather than listening, means a query
+/// never races the listener and an idle server does no work.
 final class IndexQuerier {
     private let db: IndexStoreDB
+    private let reader: UnitReader
+    private let unitsDirectory: String
+    private var table = UnitTable(units: [])
+    private var unitsDirectoryWrite: Date?
+    /// Output file → unit write time, for the units now registered.
+    private var registered: [String: Date] = [:]
 
     /// - Parameter storePath: Path to the `DataStore` directory inside DerivedData.
-    init(storePath: String) throws {
-        // Key IndexStoreDB's SQLite cache (`databasePath`) on the store path
-        // deterministically so it survives across invocations instead of being
-        // rebuilt each time.
+    init(storePath: String, reader: UnitReader) throws {
+        // indexstore-db keeps one database per process under this path
+        // (`v13/p<pid>-…`), so it is rebuilt at every server start.
         let storeKey = storePath
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: " ", with: "_")
@@ -25,9 +43,57 @@ final class IndexQuerier {
             storePath: storePath,
             databasePath: databasePath,
             library: library,
+            useExplicitOutputUnits: true,
             waitUntilDoneInitializing: true,
             listenToUnitEvents: false
         )
+        self.reader = reader
+        self.unitsDirectory = (storePath as NSString).appendingPathComponent("v5/units")
+        try refresh()
+    }
+
+    /// Open the store's unit reader, then the querier.
+    static func open(storePath: String) async throws -> IndexQuerier {
+        let reader = try await UnitReader.open(storePath: storePath, libraryPath: indexStoreLibraryPath())
+        return try IndexQuerier(storePath: storePath, reader: reader)
+    }
+
+    /// Bring the registered units in line with the store and the sources:
+    /// re-read the store's units when its unit directory changed, choose the
+    /// units that answer, and register, drop, or re-import the difference.
+    func refresh() throws {
+        let directoryWrite = (try? FileManager.default
+            .attributesOfItem(atPath: unitsDirectory))?[.modificationDate] as? Date
+        if directoryWrite != unitsDirectoryWrite || table.units.isEmpty {
+            table = try reader.read()
+            unitsDirectoryWrite = directoryWrite
+        }
+
+        let written = Dictionary(
+            table.units.map { ($0.outputFile, $0.modified) },
+            uniquingKeysWith: { max($0, $1) }
+        )
+        var selected: [String: Date] = [:]
+        for output in table.selectedOutputFiles(sourceModified: UnitTable.fileModified) {
+            selected[output] = written[output]
+        }
+
+        let dropped = registered.keys.filter { selected[$0] == nil }
+        let added = selected.keys.filter { registered[$0] == nil }
+        let rewritten = selected.keys.filter { output in
+            guard let before = registered[output] else { return false }
+            return selected[output] != before
+        }
+        if !dropped.isEmpty {
+            db.removeUnitOutFilePaths(dropped, waitForProcessing: true)
+        }
+        if !added.isEmpty {
+            db.addUnitOutFilePaths(added, waitForProcessing: true)
+        }
+        if !rewritten.isEmpty {
+            db.processUnitsForOutputPathsAndWait(rewritten)
+        }
+        registered = selected
     }
 
     // MARK: - occurrences(ofUSR:roles:) primitive
@@ -433,6 +499,12 @@ extension Language {
 
 /// Loads `libIndexStore.dylib` from the active Xcode installation.
 func loadIndexStoreLibrary() throws -> IndexStoreLibrary {
+    try IndexStoreLibrary(dylibPath: indexStoreLibraryPath())
+}
+
+/// Path of `libIndexStore.dylib` in the active Xcode installation. Shared by
+/// IndexStoreDB and the raw `IndexStore` reader (`UnitTable`).
+func indexStoreLibraryPath() throws -> String {
     let candidates: [String?] = [
         xcrunDerivedToolchainPath(),
         xcrunContentsPath().map { $0 + "/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/libIndexStore.dylib" },
@@ -443,7 +515,7 @@ func loadIndexStoreLibrary() throws -> IndexStoreLibrary {
     ]
 
     for path in candidates.compactMap({ $0 }) where FileManager.default.fileExists(atPath: path) {
-        return try IndexStoreLibrary(dylibPath: path)
+        return path
     }
     throw IndexQuerierError.noIndexStoreLibrary
 }

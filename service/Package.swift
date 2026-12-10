@@ -26,6 +26,10 @@ let package = Package(
             name: "xcindex",
             dependencies: [
                 .product(name: "IndexStoreDB", package: "indexstore-db"),
+                // Reads the raw store: each unit's output file, main file,
+                // module and write time, which IndexStoreDB's API does not
+                // expose. Used to choose which units answer queries.
+                .product(name: "IndexStore", package: "indexstore-db"),
                 .product(name: "MCP", package: "swift-sdk"),
                 .product(name: "LanguageServerProtocol", package: "swift-tools-protocols"),
                 .product(name: "LanguageServerProtocolTransport", package: "swift-tools-protocols")

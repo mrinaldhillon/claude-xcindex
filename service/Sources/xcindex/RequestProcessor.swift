@@ -21,19 +21,19 @@ actor RequestProcessor {
     func handle(_ request: Request) async -> Response {
         switch request.op {
         case "findRefs":
-            return handleFindRefs(request)
+            return await handleFindRefs(request)
         case "findSymbol":
-            return handleFindSymbol(request)
+            return await handleFindSymbol(request)
         case "findDefinition":
-            return handleFindDefinition(request)
+            return await handleFindDefinition(request)
         case "findOverrides":
-            return handleFindOverrides(request)
+            return await handleFindOverrides(request)
         case "findConformances":
-            return handleFindConformances(request)
+            return await handleFindConformances(request)
         case "blastRadius":
-            return handleBlastRadius(request)
+            return await handleBlastRadius(request)
         case "status":
-            return handleStatus(request)
+            return await handleStatus(request)
         case "planRename":
             return await handlePlanRename(request)
         default:
@@ -43,12 +43,12 @@ actor RequestProcessor {
 
     // MARK: - findRefs
 
-    private func handleFindRefs(_ request: Request) -> Response {
+    private func handleFindRefs(_ request: Request) async -> Response {
         guard let symbolName = request.symbolName, !symbolName.isEmpty else {
             return Response(error: "findRefs requires 'symbolName'")
         }
         do {
-            let querier = try makeQuerier(request)
+            let querier = try await makeQuerier(request)
             return Response(occurrences: querier.findRefs(symbolName: symbolName))
         } catch {
             return Response(error: error.localizedDescription)
@@ -57,12 +57,12 @@ actor RequestProcessor {
 
     // MARK: - findSymbol
 
-    private func handleFindSymbol(_ request: Request) -> Response {
+    private func handleFindSymbol(_ request: Request) async -> Response {
         guard let symbolName = request.symbolName, !symbolName.isEmpty else {
             return Response(error: "findSymbol requires 'symbolName'")
         }
         do {
-            let querier = try makeQuerier(request)
+            let querier = try await makeQuerier(request)
             return Response(symbols: querier.findSymbol(symbolName: symbolName))
         } catch {
             return Response(error: error.localizedDescription)
@@ -71,12 +71,12 @@ actor RequestProcessor {
 
     // MARK: - findDefinition
 
-    private func handleFindDefinition(_ request: Request) -> Response {
+    private func handleFindDefinition(_ request: Request) async -> Response {
         guard let usr = request.usr, !usr.isEmpty else {
             return Response(error: "findDefinition requires 'usr'")
         }
         do {
-            let querier = try makeQuerier(request)
+            let querier = try await makeQuerier(request)
             if let occ = querier.findDefinition(usr: usr) {
                 return Response(occurrences: [occ])
             } else {
@@ -89,12 +89,12 @@ actor RequestProcessor {
 
     // MARK: - findOverrides
 
-    private func handleFindOverrides(_ request: Request) -> Response {
+    private func handleFindOverrides(_ request: Request) async -> Response {
         guard let usr = request.usr, !usr.isEmpty else {
             return Response(error: "findOverrides requires 'usr'")
         }
         do {
-            let querier = try makeQuerier(request)
+            let querier = try await makeQuerier(request)
             return Response(occurrences: querier.findOverrides(usr: usr))
         } catch {
             return Response(error: error.localizedDescription)
@@ -103,12 +103,12 @@ actor RequestProcessor {
 
     // MARK: - findConformances
 
-    private func handleFindConformances(_ request: Request) -> Response {
+    private func handleFindConformances(_ request: Request) async -> Response {
         guard let usr = request.usr, !usr.isEmpty else {
             return Response(error: "findConformances requires 'usr'")
         }
         do {
-            let querier = try makeQuerier(request)
+            let querier = try await makeQuerier(request)
             return Response(occurrences: querier.findConformances(usr: usr))
         } catch {
             return Response(error: error.localizedDescription)
@@ -117,12 +117,12 @@ actor RequestProcessor {
 
     // MARK: - blastRadius
 
-    private func handleBlastRadius(_ request: Request) -> Response {
+    private func handleBlastRadius(_ request: Request) async -> Response {
         guard let filePath = request.filePath, !filePath.isEmpty else {
             return Response(error: "blastRadius requires 'filePath'")
         }
         do {
-            let querier = try makeQuerier(request)
+            let querier = try await makeQuerier(request)
             return Response(blastRadius: querier.blastRadius(filePath: filePath))
         } catch {
             return Response(error: error.localizedDescription)
@@ -131,13 +131,13 @@ actor RequestProcessor {
 
     // MARK: - status
 
-    private func handleStatus(_ request: Request) -> Response {
+    private func handleStatus(_ request: Request) async -> Response {
         do {
             let storePath = try DerivedDataLocator.indexStorePath(
                 projectPath: request.projectPath,
                 indexStorePath: request.indexStorePath
             )
-            let querier = try querierForStore(storePath)
+            let querier = try await querierForStore(storePath)
             return Response(status: querier.status(storePath: storePath))
         } catch {
             // Surface the real failure rather than a synthetic "fresh
@@ -158,7 +158,7 @@ actor RequestProcessor {
             return Response(error: "planRename requires 'newName'")
         }
         do {
-            let querier = try makeQuerier(request)
+            let querier = try await makeQuerier(request)
             let planner = RenamePlanner(querier: querier)
             let indexstorePlan = planner.plan(usr: usr, newName: newName)
 
@@ -360,13 +360,13 @@ extension RequestProcessor {
     /// call, which queues behind this on the actor and reuses the result.
     /// Returns false, silently, when there is no index to open.
     @discardableResult
-    func warmUp(projectPath: String?, indexStorePath: String? = nil) -> Bool {
+    func warmUp(projectPath: String?, indexStorePath: String? = nil) async -> Bool {
         do {
             let storePath = try DerivedDataLocator.indexStorePath(
                 projectPath: projectPath,
                 indexStorePath: indexStorePath
             )
-            _ = try querierForStore(storePath)
+            _ = try await querierForStore(storePath)
             return true
         } catch {
             return false
@@ -375,19 +375,29 @@ extension RequestProcessor {
 
     // MARK: - Helpers
 
-    private func makeQuerier(_ request: Request) throws -> IndexQuerier {
+    private func makeQuerier(_ request: Request) async throws -> IndexQuerier {
         let storePath = try DerivedDataLocator.indexStorePath(
             projectPath: request.projectPath,
             indexStorePath: request.indexStorePath
         )
-        return try querierForStore(storePath)
+        return try await querierForStore(storePath)
     }
 
-    private func querierForStore(_ storePath: String) throws -> IndexQuerier {
+    /// The cached querier for a store, refreshed against the store and the
+    /// sources, or a new one. Opening awaits the unit reader, and the actor
+    /// takes other requests meanwhile, so the cache is checked again before a
+    /// second querier is built for the same store.
+    private func querierForStore(_ storePath: String) async throws -> IndexQuerier {
         if let cached = querierCache[storePath] {
+            try cached.refresh()
             return cached
         }
-        let querier = try IndexQuerier(storePath: storePath)
+        let reader = try await UnitReader.open(storePath: storePath, libraryPath: indexStoreLibraryPath())
+        if let cached = querierCache[storePath] {
+            try cached.refresh()
+            return cached
+        }
+        let querier = try IndexQuerier(storePath: storePath, reader: reader)
         querierCache[storePath] = querier
         return querier
     }

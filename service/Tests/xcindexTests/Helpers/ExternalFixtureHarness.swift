@@ -196,7 +196,7 @@ enum ExternalFixtureHarness {
         name: String,
         groundTruthURL: URL,
         summaryURL: URL
-    ) throws {
+    ) async throws {
         guard let fixture = try FixtureBuilder.buildExternalIndexIfAvailable(name: name) else {
             let env = ProcessInfo.processInfo.environment
             if env["XCINDEX_ALLOW_FIXTURE_SKIP"] == "1" {
@@ -216,7 +216,7 @@ enum ExternalFixtureHarness {
             from: Data(contentsOf: groundTruthURL)
         )
 
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
         let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
 
         var perSymbol: [ExternalSymbolResult] = []
