@@ -55,6 +55,10 @@ The source tree:
 - `service/Sources/xcindex/RequestProcessor.swift` — an actor that caches
   `IndexQuerier` instances by store path and routes internal ops.
 - `service/Sources/xcindex/Queries.swift` — the actual IndexStoreDB queries.
+- `service/Sources/xcindex/UnitTable.swift` — reads the store's units (main
+  file, module, output file, write time) and chooses the ones that answer:
+  per main file and module, every unit at least as new as the source, else
+  the newest; none for a source that is gone.
 - `service/Sources/xcindex/Freshness.swift` — session-edited-file tracking
   shared with the bash hooks via a state file in `$TMPDIR`.
 - `service/Sources/xcindex/DerivedData.swift` — resolves the IndexStore
@@ -83,7 +87,12 @@ add a dispatch case in `Dispatcher.handle`, add a `handle<Op>` method on
 concurrently. Tool handlers run in parallel tasks. `RequestProcessor` is an
 actor so the `querierCache` is race-free; each `IndexQuerier` is reached
 only through the actor, which keeps IndexStoreDB access serialized per store
-path.
+path. Opening a querier awaits the unit reader, so the cache is checked again
+after that await before a second querier is built. Every query first calls
+`IndexQuerier.refresh()`, which re-reads the units when the store's unit
+directory changed and registers, drops or re-imports what changed; IndexStoreDB
+is opened with `listenToUnitEvents: false`, so this is the only way it sees
+new units.
 
 ### Freshness model
 
