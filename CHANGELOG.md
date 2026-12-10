@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- One unit file that cannot be read no longer stops the index from answering.
+  A crash mid-write, or a unit Xcode removes between listing and reading,
+  made every query fail with `IndexStoreError error 1` until the file went
+  away. The reader now skips such a unit, names it on stderr, and answers from
+  the others.
+
+## [2.2.0] - 2026-12-10
+
+
 ### Added
 - A local package's own index stores are read beside Xcode's. Its test targets
   run only under `swift test`, so Xcode's store has no units for them, but the

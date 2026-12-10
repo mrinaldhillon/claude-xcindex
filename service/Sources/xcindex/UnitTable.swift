@@ -51,11 +51,18 @@ final class UnitReader: Sendable {
         return try UnitReader(store: library.indexStore(at: URL(fileURLWithPath: storePath)))
     }
 
+    /// A unit that cannot be read (a crash mid-write, or a unit removed
+    /// between listing and reading) is skipped and named on stderr: the
+    /// other units still answer. Only failing to list the units throws.
     func read() throws -> UnitTable {
         var units: [UnitInfo] = []
+        var unreadable: [String] = []
         try store.unitNames(sorted: false).forEach { nameRef in
             let name = nameRef.string
-            let unit = try store.unit(named: name)
+            guard let unit = try? store.unit(named: name) else {
+                unreadable.append(name)
+                return .continue
+            }
             let main = unit.hasMainFile ? unit.mainFile.string : ""
             units.append(UnitInfo(
                 name: name,
@@ -66,6 +73,12 @@ final class UnitReader: Sendable {
                 modified: unit.modificationDate
             ))
             return .continue
+        }
+        if !unreadable.isEmpty {
+            let shown = unreadable.prefix(3).joined(separator: ", ") + (unreadable.count > 3 ? ", …" : "")
+            FileHandle.standardError.write(Data(
+                "xcindex: skipped \(unreadable.count) unit(s) that could not be read: \(shown)\n".utf8
+            ))
         }
         return UnitTable(units: units)
     }
