@@ -10,6 +10,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Breaking:** the supported floor is Xcode 27.3 (Swift 6.4, Swift 6
+  language mode) on macOS 27.3, Apple silicon only. The package moves to
+  `swift-tools-version` 6.4 and macOS 27.3; the release binary is arm64 only.
+  `xcindex-doctor` fails each unmet requirement by name, and `bin/run` refuses
+  an Intel Mac with a plain message before downloading anything.
+- CI and releases run on the maintainer's Mac. GitHub Actions is turned off for
+  this repository: macOS runners are costly and the hosted images lack Xcode
+  27.3. `make ci` (`scripts/ci.sh`) runs what the workflow ran: lint, hook and
+  release-script tests, a release build, the Swift tests, the canary coverage
+  check, and the TCA and swift-log fixtures at their pinned SHAs. `make
+  release` (`scripts/release.sh`) cuts a release from a fresh clone of origin's
+  `main`, so semantic-release sees only this fork's tags and the binary comes
+  from the released commit, and checks GitHub's digest of the uploaded binary.
+  The workflow and Dependabot's Actions config are removed.
+
+## [1.3.3] - 2026-12-10
+
 ### Fixed
 - The post-edit hook no longer sends a note on every Swift edit. v1.3.2 made
   the hook run for the first time (before it, it read a variable Claude Code
