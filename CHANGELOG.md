@@ -10,6 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Each index store gets a lookup database of its own. The database folder was
+  keyed on the last 60 characters of the store's path, and a local package's
+  store ends in the same 60 characters in every clone and worktree of a
+  project (`…/.build/index-build/<triple>/debug/index/store`). Since 2.2.2
+  reuses a saved database, one clone's start took over another's: answers
+  stayed right (IndexStoreDB re-imports a unit whose write time differs), but
+  the clones evicted each other's database, losing the faster start, and the
+  database kept both clones' data. The folder is now keyed on a hash of the
+  store's full real path.
+
+## [2.2.2] - 2026-12-10
+
+
 ### Changed
 - The server closes its index databases when it shuts down, so IndexStoreDB
   saves them and the next start takes them over, importing only the units

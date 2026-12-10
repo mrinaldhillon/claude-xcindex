@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import IndexStoreDB
 
@@ -422,16 +423,9 @@ final class IndexStoreSource {
     private(set) var registered: [String: Date] = [:]
 
     init(path: String, reader: UnitReader) throws {
-        // indexstore-db keeps one database per process under this path
-        // (`v13/p<pid>-…`), so it is rebuilt at every server start.
-        let storeKey = path
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: " ", with: "_")
-        let databasePath = (NSTemporaryDirectory() as NSString)
-            .appendingPathComponent("xcindex-db-\(String(storeKey.suffix(60)))")
         self.db = try IndexStoreDB(
             storePath: path,
-            databasePath: databasePath,
+            databasePath: Self.databaseDirectory(for: path),
             library: loadIndexStoreLibrary(),
             useExplicitOutputUnits: true,
             waitUntilDoneInitializing: true,
@@ -440,6 +434,20 @@ final class IndexStoreSource {
         self.path = path
         self.reader = reader
         self.unitsDirectory = (path as NSString).appendingPathComponent("v5/units")
+    }
+
+    /// Where IndexStoreDB keeps this store's lookup database. Under it,
+    /// each process works in `v13/p<pid>-…`, and a closed database is moved to
+    /// `v13/saved` for the next start to take over. Keyed by a hash of the
+    /// store's full real path: stores whose paths end alike (one project's
+    /// clones and worktrees, whose package stores all end in
+    /// `.build/index-build/<triple>/debug/index/store`) must never share a
+    /// saved database. The readable tail is only for people looking in $TMPDIR.
+    static func databaseDirectory(for storePath: String) -> String {
+        let real = (storePath as NSString).resolvingSymlinksInPath
+        let hash = SHA256.hash(data: Data(real.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let tail = String(real.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: " ", with: "_").suffix(40))
+        return (NSTemporaryDirectory() as NSString).appendingPathComponent("xcindex-db-\(hash)\(tail)")
     }
 
     /// Re-read the units when the unit directory changed. The first read must
