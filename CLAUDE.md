@@ -54,9 +54,12 @@ The source tree:
   All user-visible strings live here.
 - `service/Sources/xcindex/RequestProcessor.swift` — an actor that caches
   `IndexQuerier` instances by store path and routes internal ops.
-- `service/Sources/xcindex/Queries.swift` — the actual IndexStoreDB queries.
+- `service/Sources/xcindex/Queries.swift` — the actual IndexStoreDB queries,
+  fanned out over Xcode's store and any local package stores
+  (`IndexStoreSource`, one database each).
 - `service/Sources/xcindex/Coverage.swift` — the project's Swift files that
-  have no unit (outside every built target), and those mentioning a name.
+  have no unit (outside every built target), those mentioning a name, and the
+  local packages' own index stores under their `.build`.
 - `service/Sources/xcindex/UnitTable.swift` — reads the store's units (main
   file, module, output file, write time) and chooses the ones that answer:
   per main file and module, every unit at least as new as the source, else

@@ -11,6 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- A local package's own index stores are read beside Xcode's. Its test targets
+  run only under `swift test`, so Xcode's store has no units for them, but the
+  package's `.build` holds stores that do: sourcekit-lsp's background index
+  and `swift build`'s. With a project root known (`projectPath`, or the
+  DerivedData folder's `WorkspacePath`), every such store is read, and the
+  unit rule runs across all of them, so one store's older unit never answers
+  beside another's current one. `status` names each store it read. On the
+  audited project (mrinaldhillon/ios-kit#53), every Swift file is now
+  covered, and `find_references` for `Field` and `Reading` gains the package
+  tests' uses (73 → 90 and 85 → 490 rows). A query costs about 0.1 s for
+  discovery and refresh. (#13)
+
+## [2.1.0] - 2026-12-10
+
+
+### Added
 - The index's blind spots are reported. A Swift file outside every target Xcode
   builds (a local package's tests, run only by `swift test`) has no unit, so no
   answer can include uses there, and nothing said so. `status` now lists those

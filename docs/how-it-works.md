@@ -95,6 +95,19 @@ files, so `xcindex` says where they are:
 The project's files come from `git ls-files` (tracked and unignored), or a
 walk that skips hidden and vendored trees outside a git checkout.
 
+**A local package's own stores are read too.** A package keeps index stores
+of its own under `.build`: sourcekit-lsp's background index
+(`.build/index-build/…/index/store`) and `swift build`'s. Its test targets
+are indexed there. With a project root known (`projectPath`, or the
+DerivedData folder's `WorkspacePath`), `xcindex` reads every such store
+beside Xcode's, and applies the unit rule above across all of them: per
+source file and module, the units at least as new as the file answer
+whichever store holds them, so one store's older unit never answers beside
+another's current one. `status` names each store it read. Xcode and SwiftPM
+give the same symbol IDs (USRs) for the same module, so answers merge
+(measured on the audited project: 9,463 of 9,473 symbols agree; the rest are
+code that changed between the two builds).
+
 ## DerivedData resolution
 
 Finding the right `Index.noindex/DataStore` from a project path:

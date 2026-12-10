@@ -177,13 +177,17 @@ when you suspect the index is stale.
   "staleFiles": [],
   "summary": "Index store found at … (last modified 2026-04-19T09:22:31Z).",
   "projectRoot": "/Users/me/MyApp",
+  "additionalStores": ["/Users/me/MyApp/Packages/Core/.build/index-build/arm64-apple-macosx/debug/index/store"],
   "uncoveredFiles": ["Packages/Core/Tests/CoreTests/AuthTests.swift"]
 }
 ```
 
 `staleFiles` lists every indexed source file that changed after the newest
 unit that answers for it (decided per file from the index's own unit dates),
-and `staleFileCount` counts them. `uncoveredFiles` lists the Swift files
+and `staleFileCount` counts them. `additionalStores` lists the local
+packages' own index stores read beside Xcode's (found under each
+`Package.swift` folder's `.build` when a project root is known); their test
+targets are indexed there. `uncoveredFiles` lists the Swift files
 under `projectRoot` that have no index unit, relative to it: files outside
 every target Xcode builds, such as a local package's tests. Answers cannot
 include uses in them. The project root comes from `projectPath`, else from
