@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 # xcindex: session-start hook
 #
-# 1. Truncate the session state file used to track edited Swift/ObjC files
-#    (must match service/Sources/xcindex/Freshness.swift#stateFilePath and
-#    hooks/post-edit.sh).
-# 2. If a .xcodeproj / .xcworkspace lives in the current working directory,
-#    check its index freshness and emit a short note so Claude knows whether
-#    to trust the xcindex MCP tools' results.
+# If a .xcodeproj / .xcworkspace lives in the current working directory, check
+# its index freshness and emit a short note so Claude knows whether to trust
+# the xcindex MCP tools' results. (Per-file staleness is decided by the server
+# from the index's own unit dates; this note is the cheap whole-project view.)
 #
 # Exit 0 always — a missing index is informative, not fatal.
 
@@ -15,21 +13,13 @@ set -euo pipefail
 # Backstop the "Exit 0 always" contract: even if a future edit introduces a
 # `set -e` landmine, this hook must never return non-zero (a missing index is
 # informative, not fatal). But don't vanish silently — on an abnormal abort
-# (missing core util like shasum, an unwritable $TMPDIR, a future set -e trap)
+# (a missing core util, a future set -e trap)
 # the freshness note never prints, and a silent success looks identical to "all
 # clear." Emit one diagnostic line so the user knows the freshness signal is
 # unreliable rather than absent-by-success, then still exit 0.
 trap 'rc=$?; if [[ $rc -ne 0 ]]; then echo "[xcindex] session-start hook exited unexpectedly (code $rc); skipping freshness note — xcindex MCP tool results may be stale."; fi; exit 0' EXIT
 
 CWD="${CLAUDE_PROJECT_DIR:-$(pwd)}"
-
-# ── Truncate session state file ───────────────────────────────────────────────
-
-TMP="${TMPDIR:-/tmp}"
-TMP="${TMP%/}"
-HASH=$(printf '%s' "$CWD" | shasum -a 1 | cut -c1-12)
-STATE_FILE="${TMP}/xcindex-edited-${HASH}.txt"
-: > "$STATE_FILE" 2>/dev/null || true
 
 # ── Find the nearest .xcodeproj or .xcworkspace ──────────────────────────────
 
@@ -44,8 +34,7 @@ physical() {
     fi
 }
 
-# The raw CWD keys the state file (must match Freshness.swift); discovery and
-# the stale scan use the physical path.
+# Discovery and the stale scan use the physical path.
 SEARCH_DIR=$(cd -P "$CWD" 2>/dev/null && pwd -P) || SEARCH_DIR="$CWD"
 
 find_project() {
@@ -70,7 +59,7 @@ find_project() {
 PROJECT=$(find_project 2>/dev/null || true)
 
 if [[ -z "$PROJECT" ]]; then
-    # No Xcode project — nothing to check; state file already reset.
+    # No Xcode project — nothing to check.
     exit 0
 fi
 

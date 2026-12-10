@@ -15,6 +15,19 @@ struct UnitInfo: Equatable {
     let modified: Date
 }
 
+/// Where a source file stands against the index.
+enum FileState: Equatable {
+    /// Its newest answering unit was written after the file last changed.
+    case current
+    /// The file changed after its newest answering unit was written: answers
+    /// may show its old lines until Xcode re-indexes it.
+    case stale
+    /// No unit answers for it: the index holds nothing from this file.
+    case noUnit
+    /// The file does not exist.
+    case missing
+}
+
 /// Every unit in an index store at one moment.
 struct UnitTable {
     let units: [UnitInfo]

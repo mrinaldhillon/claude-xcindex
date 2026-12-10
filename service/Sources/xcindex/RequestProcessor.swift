@@ -49,7 +49,7 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            return Response(occurrences: querier.findRefs(symbolName: symbolName))
+            return Self.naming(stale: querier, Response(occurrences: querier.findRefs(symbolName: symbolName)))
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -77,11 +77,8 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            if let occ = querier.findDefinition(usr: usr) {
-                return Response(occurrences: [occ])
-            } else {
-                return Response(occurrences: [])
-            }
+            let found = querier.findDefinition(usr: usr).map { [$0] } ?? []
+            return Self.naming(stale: querier, Response(occurrences: found))
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -95,7 +92,7 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            return Response(occurrences: querier.findOverrides(usr: usr))
+            return Self.naming(stale: querier, Response(occurrences: querier.findOverrides(usr: usr)))
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -109,7 +106,7 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            return Response(occurrences: querier.findConformances(usr: usr))
+            return Self.naming(stale: querier, Response(occurrences: querier.findConformances(usr: usr)))
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -123,7 +120,10 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            return Response(blastRadius: querier.blastRadius(filePath: filePath))
+            let radius = querier.blastRadius(filePath: filePath)
+            var response = Response(blastRadius: radius)
+            response.staleFiles = querier.staleFiles(among: [filePath] + radius.affectedFiles)
+            return response
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -148,6 +148,14 @@ actor RequestProcessor {
         }
     }
 
+    /// `response` with the files its occurrences name that changed after
+    /// the index last read them.
+    private static func naming(stale querier: IndexQuerier, _ response: Response) -> Response {
+        var named = response
+        named.staleFiles = querier.staleFiles(among: (response.occurrences ?? []).map(\.path))
+        return named
+    }
+
     // MARK: - planRename
 
     private func handlePlanRename(_ request: Request) async -> Response {
@@ -159,7 +167,7 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            let planner = RenamePlanner(querier: querier)
+            let planner = RenamePlanner(querier: querier, isStale: { querier.fileState($0) == .stale })
             let indexstorePlan = planner.plan(usr: usr, newName: newName)
 
             // Refusals and empty plans skip LSP — reconciliation adds
@@ -167,6 +175,7 @@ actor RequestProcessor {
             if indexstorePlan.refusal != nil || indexstorePlan.ranges.isEmpty {
                 return Response(renamePlan: indexstorePlan)
             }
+            let staleInPlan = querier.staleFiles(among: indexstorePlan.ranges.map(\.path))
 
             let reconciled = await reconcileWithLSP(
                 plan: indexstorePlan,
@@ -174,7 +183,9 @@ actor RequestProcessor {
                 request: request,
                 querier: querier
             )
-            return Response(renamePlan: reconciled)
+            var response = Response(renamePlan: reconciled)
+            response.staleFiles = staleInPlan
+            return response
         } catch {
             return Response(error: error.localizedDescription)
         }

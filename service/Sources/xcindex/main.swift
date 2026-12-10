@@ -33,7 +33,7 @@ atexit {
     xcindexTerminateTrackedChildren()
 }
 
-// Same project resolution as Freshness.stateFilePath. Runs concurrently with
+// The session's project (CLAUDE_PROJECT_DIR, else cwd). Runs concurrently with
 // the MCP handshake; a no-op outside an indexed Xcode project.
 Task {
     let env = ProcessInfo.processInfo.environment

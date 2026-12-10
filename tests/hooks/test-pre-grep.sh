@@ -13,7 +13,7 @@
 #      the Grep arguments under `tool_input`.
 #   4. Malformed/empty input is a silent no-op, and the hook always exits 0 so
 #      the Grep is never blocked.
-#   5. The .h asymmetry with post-edit.sh: .h is NOT a pre-grep signal (only
+#   5. .h is NOT a pre-grep signal (only
 #      .swift/.m/.mm are), so a header-file grep is not nudged.
 #
 # Self-contained and deterministic: no filesystem or env state is read beyond
@@ -102,7 +102,7 @@ assert_silent 'free-text grep (pattern only) stays silent'
 run_env '{"pattern":"foo","glob":"*.ts"}'
 assert_silent 'a non-Swift glob stays silent'
 
-# ── .h asymmetry: post-edit tracks .h, pre-grep does NOT nudge on it ─────────
+# ── .h is not a pre-grep signal ───────────────────────────────────────────────
 run_env '{"pattern":"foo","glob":"*.h"}'
 assert_silent 'a *.h glob is NOT a pre-grep signal (matches the documented set)'
 

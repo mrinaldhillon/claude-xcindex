@@ -209,10 +209,9 @@ private enum ToolDefinitions {
     static let status = Tool(
         name: "status",
         description: "Check the freshness of the Xcode index for a project. " +
-            "Returns the index store path, its last-write timestamp, and any files edited " +
-            "through Claude Code this session. It does NOT compare source mtimes against the " +
-            "index, and the session edit list is cleared at every session start — so an empty " +
-            "list is not evidence of freshness. Judge staleness from the timestamp. " +
+            "Returns the index store path, its last write, and every indexed source file that " +
+            "changed after the index last read it (decided per file from the index's own unit " +
+            "dates, whoever changed the file). " +
             "Call this first if you suspect the index is stale, or at session start when working " +
             "on a large Swift project.",
         inputSchema: Schema.object(
@@ -233,7 +232,8 @@ private enum ToolDefinitions {
             "reference site (including overrides) grouped by confidence tier: " +
             "green-indexstore for direct refs, yellow-disagreement for " +
             "operator/subscript/label cases whose range end cannot be verified " +
-            "from the index alone, red-stale for files edited this session. " +
+            "from the index alone, red-stale where the old name no longer stands at the range " +
+            "or the file changed after the index last read it. " +
             "NEVER mutates files — the returned JSON plan is an input for a " +
             "subsequent sequence of Edit calls. Refuses on invalid identifiers, " +
             "SDK symbols, synthesized members, or when XCINDEX_DISABLE_PLAN_RENAME=1.",
@@ -326,8 +326,7 @@ enum Dispatcher {
             for occ in capped {
                 lines.append("  \(occ.path):\(occ.line):\(occ.column)  [\(occ.roles.joined(separator: ", "))]")
             }
-            let involved = Array(Set(capped.map { $0.path }))
-            if let note = Freshness.staleNote(involvedPaths: involved) {
+            if let note = staleNote(resp.staleFiles) {
                 lines.append("\n⚠️  \(note)")
             }
             if truncated {
@@ -395,8 +394,7 @@ enum Dispatcher {
         guard let occ = occurrences.first else {
             return .init(content: [text("No definition found for USR '\(usr)'.")])
         }
-        let note = Freshness.staleNote(involvedPaths: [occ.path])
-        let noteSuffix = note.map { "\n\n⚠️  \($0)" } ?? ""
+        let noteSuffix = staleNote(resp.staleFiles).map { "\n\n⚠️  \($0)" } ?? ""
         return .init(content: [text("\(occ.symbolName) defined at:\n  \(occ.path):\(occ.line):\(occ.column)\(noteSuffix)")])
     }
 
@@ -426,8 +424,7 @@ enum Dispatcher {
         for occ in occurrences {
             lines.append("  \(occ.path):\(occ.line)  (\(occ.symbolName))")
         }
-        let involved = Array(Set(occurrences.map { $0.path }))
-        if let note = Freshness.staleNote(involvedPaths: involved) {
+        if let note = staleNote(resp.staleFiles) {
             lines.append("\n⚠️  \(note)")
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
@@ -458,6 +455,9 @@ enum Dispatcher {
         var lines = ["Found \(occurrences.count) conformance(s):\n"]
         for occ in occurrences {
             lines.append("  \(occ.symbolName)  at \(occ.path):\(occ.line)")
+        }
+        if let note = staleNote(resp.staleFiles) {
+            lines.append("\n⚠️  \(note)")
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
     }
@@ -491,7 +491,7 @@ extension Dispatcher {
         let fileName = (filePath as NSString).lastPathComponent
         var lines = blastRadiusLines(br, fileName: fileName)
 
-        if let note = Freshness.staleNote(involvedPaths: [filePath]) {
+        if let note = staleNote(resp.staleFiles) {
             lines.append("\n⚠️  \(note)")
         }
 
@@ -547,26 +547,24 @@ extension Dispatcher {
             return .init(content: [text("No status data returned.")])
         }
 
-        let editedFiles = Freshness.getEditedFiles().sorted()
         var lines: [String] = [
             "Index store: \(status.indexStorePath)",
             "Last updated: \(status.indexMtime ?? "unknown")"
         ]
 
-        if !editedFiles.isEmpty {
-            lines.append("\nFiles edited this session: \(editedFiles.count)")
-            for file in editedFiles { lines.append("  \(file)") }
-            lines.append("\n⚠️  These files were edited after the index was built. Consider rebuilding in Xcode for accurate results.")
+        // Decided per file from the index's own unit dates: a file is listed
+        // when it changed after the newest unit that answers for it.
+        if status.staleFiles.isEmpty {
+            lines.append("\nNo indexed source file has changed since the index last read it.")
         } else {
-            // Never vouch for the index here. This list tracks edits made through
-            // Claude Code in THIS session, and hooks/session-start.sh truncates it
-            // at every session start — so a cold session reports none no matter how
-            // stale the store is. "Last updated:" above is the only freshness
-            // signal in this output; leave the comparison to the caller.
+            lines.append("\n\(staleHeader) (\(status.staleFileCount)):")
+            for file in status.staleFiles.prefix(20) { lines.append("  \(file)") }
+            if status.staleFileCount > 20 {
+                lines.append("  … and \(status.staleFileCount - 20) more")
+            }
             lines.append(
-                "\nNo files edited this session — but that tracks Claude Code edits only, "
-                    + "and a cold session always reports none. It is not a freshness check: "
-                    + "compare `Last updated:` above against your last Xcode build."
+                "\nAnswers may show these files' old lines until Xcode re-indexes them; "
+                    + "it does so on its own while the project is open, or on a build."
             )
         }
 
@@ -576,7 +574,8 @@ extension Dispatcher {
     // MARK: plan_rename
 
     /// Emits a pretty-printed JSON plan inside a ```json fence, with a
-    /// freshness warning appended when any range path was edited this session.
+    /// note when sourcekit-lsp did not check it, and a note naming the files
+    /// among its ranges that changed after the index last read them.
     private static func planRename(_ args: [String: Value], _ processor: RequestProcessor) async -> CallTool.Result {
         guard let usr = args["usr"]?.stringValue, !usr.isEmpty else {
             return error("plan_rename requires 'usr'")
@@ -617,8 +616,15 @@ extension Dispatcher {
             lines.append("")
             lines.append("⚠️  Plan truncated to \(plan.ranges.count) of \(fullPlan.ranges.count) ranges. Re-invoke with a larger `maxRanges` to see the rest.")
         }
-        let involved = Array(Set(plan.ranges.map { $0.path }))
-        if let note = Freshness.staleNote(involvedPaths: involved) {
+        if plan.refusal == nil, !plan.ranges.isEmpty,
+           plan.warnings.contains(.reconciliationUnavailable) || plan.warnings.contains(.reconciliationEmpty) {
+            lines.append("")
+            lines.append(
+                "⚠️  Not reconciled with sourcekit-lsp: green-indexstore ranges were checked against the "
+                    + "files' text, not confirmed by the compiler. Review them before editing; see warnings."
+            )
+        }
+        if let note = staleNote(resp.staleFiles) {
             lines.append("")
             lines.append("⚠️  \(note)")
         }
@@ -626,6 +632,17 @@ extension Dispatcher {
     }
 
     // MARK: helpers
+
+    static let staleHeader = "Changed since the index last read them"
+
+    /// The note for files an answer names that changed after the index last
+    /// read them, or nil when there are none.
+    private static func staleNote(_ files: [String]?) -> String? {
+        guard let files, !files.isEmpty else { return nil }
+        let names = files.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
+        return "\(staleHeader): \(names). Their lines in this answer may be off until Xcode re-indexes them "
+            + "(it does so on its own while the project is open)."
+    }
 
     private static func text(_ string: String) -> Tool.Content {
         .text(text: string, annotations: nil, _meta: nil)

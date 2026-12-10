@@ -25,6 +25,8 @@ final class IndexQuerier {
     private var unitsDirectoryWrite: Date?
     /// Output file → unit write time, for the units now registered.
     private var registered: [String: Date] = [:]
+    /// Source file (canonical path) → newest write of a unit that answers for it.
+    private var newestUnitWrite: [String: Date] = [:]
 
     /// - Parameter storePath: Path to the `DataStore` directory inside DerivedData.
     init(storePath: String, reader: UnitReader) throws {
@@ -323,11 +325,12 @@ final class IndexQuerier {
             indexMtime = formatter.string(from: mtime)
         }
 
+        let stale = staleSourceFiles()
         return StatusResult(
             indexStorePath: storePath,
             indexMtime: indexMtime,
-            staleFileCount: 0, // session-edit counts are layered on elsewhere (Freshness)
-            staleFiles: [],
+            staleFileCount: stale.count,
+            staleFiles: stale,
             summary: indexMtime == nil
                 ? "Index store not found at \(storePath)."
                 : "Index store found at \(storePath) (last modified \(indexMtime!))."
@@ -392,6 +395,42 @@ extension IndexQuerier {
             db.processUnitsForOutputPathsAndWait(rewritten)
         }
         registered = selected
+
+        var newest: [String: Date] = [:]
+        for unit in table.units where !unit.mainFile.isEmpty && selected[unit.outputFile] != nil {
+            let key = Self.canonical(unit.mainFile)
+            if newest[key].map({ unit.modified > $0 }) ?? true {
+                newest[key] = unit.modified
+            }
+        }
+        newestUnitWrite = newest
+    }
+
+    // MARK: - Staleness per file
+
+    /// Where `path` stands against the index: stale when the file changed
+    /// after its newest answering unit was written. Decided from the index's
+    /// own dates, so it holds whoever changed the file, and clears as soon as
+    /// Xcode re-indexes it.
+    func fileState(_ path: String) -> FileState {
+        guard let modified = UnitTable.fileModified(path) else { return .missing }
+        guard let written = newestUnitWrite[Self.canonical(path)] else { return .noUnit }
+        return modified > written ? .stale : .current
+    }
+
+    /// The stale files among `paths`, each once, sorted.
+    func staleFiles(among paths: [String]) -> [String] {
+        Set(paths).filter { fileState($0) == .stale }.sorted()
+    }
+
+    /// Every source file the index answers for that changed after its newest unit.
+    func staleSourceFiles() -> [String] {
+        newestUnitWrite.keys.filter { fileState($0) == .stale }.sorted()
+    }
+
+    /// Index paths may be real (`/private/var/...`) where callers pass links.
+    static func canonical(_ path: String) -> String {
+        (path as NSString).resolvingSymlinksInPath
     }
 }
 

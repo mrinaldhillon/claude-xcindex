@@ -100,16 +100,16 @@ esac
 ok 'project one level up from CWD → "Baz"'
 
 # ── Case 4: trap backstop fires on an abnormal abort ─────────────────────────
-# Shim `shasum` to fail; under set -e/pipefail the state-file hash aborts the
-# script mid-stream. The trap must still force exit 0 AND emit its diagnostic,
-# rather than vanishing silently.
+# Shim `sed` to fail; under set -e/pipefail the project-name pipeline aborts
+# the script mid-stream. The trap must still force exit 0 AND emit its
+# diagnostic, rather than vanishing silently.
 BROKEN="$root/broken"
 mkdir -p "$BROKEN"
-cat > "$BROKEN/shasum" <<'EOF'
+cat > "$BROKEN/sed" <<'EOF'
 #!/usr/bin/env bash
 exit 3
 EOF
-chmod +x "$BROKEN/shasum"
+chmod +x "$BROKEN/sed"
 p4="$root/case4/Qux"
 mkdir -p "$p4/Qux.xcodeproj/project.xcworkspace"
 run_hook "$p4" "$root/home" "$BROKEN:$SHIM:$PATH"
@@ -346,6 +346,18 @@ case "$output" in
     *) fail "case13: another checkout's index must not be used, got: '$output'" ;;
 esac
 ok "a DerivedData folder owned by another checkout is never used"
+
+# ── Case 15: no session state file ───────────────────────────────────────────
+# Staleness is decided per file by the server from the index's unit dates; the
+# session edit list and its state file are gone (#10). The hook must not write
+# one.
+t15="$root/tmp15"; mkdir -p "$t15"
+output=$(TMPDIR="$t15" CLAUDE_PROJECT_DIR="$p5" HOME="$home5" PATH="$SHIM:$PATH" bash "$HOOK" 2>&1)
+status=$?
+[[ "$status" -eq 0 ]] || fail "case15: expected exit 0, got $status"
+leftover=$(find "$t15" -name 'xcindex-edited-*' | head -1)
+[[ -z "$leftover" ]] || fail "case15: the hook wrote a session state file: $leftover"
+ok 'the hook writes no session state file'
 
 # ── Case 14: the note's wording ──────────────────────────────────────────────
 # No branch may name tools "xcindex_*" (no tool has that prefix), call the index

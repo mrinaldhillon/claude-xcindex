@@ -6,7 +6,8 @@ import IndexStoreDB
 // plan(usr:newName:) produces an indexstore-only plan; tier reconciliation
 // against sourcekit-lsp is a separate step (`reconcile`, called by the
 // caller after this returns). Per-occurrence classification:
-//   • session-edited file       → red-stale (wins over every other tier)
+//   • old name not at the range  → red-stale (wins over every other tier)
+//   • file changed after its unit → red-stale
 //   • operator / non-identifier  → yellow-disagreement
 //   • override / extension / ref → green-indexstore + reason (the override
 //     case carries .override or .conformanceWitness depending on the relation)
@@ -25,18 +26,21 @@ extension IndexQuerier: RenamePlannerQueryBackend {}
 
 struct RenamePlanner {
     let querier: RenamePlannerQueryBackend
-    let editedFiles: Set<String>
+    /// True for a file that changed after the index last read it.
+    let isStale: (String) -> Bool
     let isDisabled: Bool
+    /// Reads each range's line once per plan, for the name check.
+    private let sources = SourceLines()
 
     /// `isDisabled` is injectable so tests can exercise the kill-switch
     /// branch without mutating process-global env state.
     init(
         querier: RenamePlannerQueryBackend,
-        editedFiles: Set<String> = Freshness.getEditedFiles(),
+        isStale: @escaping (String) -> Bool = { _ in false },
         isDisabled: Bool = RenamePlanner.readEnvKillSwitch()
     ) {
         self.querier = querier
-        self.editedFiles = editedFiles
+        self.isStale = isStale
         self.isDisabled = isDisabled
     }
 
@@ -46,10 +50,7 @@ struct RenamePlanner {
 
     func plan(usr: String, newName: String) -> RenamePlan {
         let generatedAt = ISO8601DateFormatter().string(from: Date())
-        let freshness = IndexFreshness(
-            lastBuilt: nil,
-            filesEditedThisSession: editedFiles.count
-        )
+        let freshness = IndexFreshness(staleFiles: 0)
 
         if let refusal = preconditionRefusal(
             usr: usr, newName: newName, generatedAt: generatedAt, freshness: freshness
@@ -77,12 +78,13 @@ struct RenamePlanner {
         }
 
         let ranges = collectRanges(baseUSR: usr, oldName: oldName)
+        let staleFiles = Set(ranges.filter { $0.reasons.contains(.fileNewerThanUnit) }.map(\.path))
         return RenamePlan(
             usr: usr,
             oldName: oldName,
             newName: newName,
             generatedAt: generatedAt,
-            indexFreshness: freshness,
+            indexFreshness: IndexFreshness(staleFiles: staleFiles.count),
             ranges: ranges,
             summary: PlanSummary.counting(ranges),
             refusal: nil,
@@ -211,12 +213,19 @@ extension RenamePlanner {
             reasons.append(.rangeEndComputedUnverified)
         }
 
-        // Session-edited file wins over every other tier.
-        if editedFiles.contains(path) {
+        // A file that changed after its unit, or a range whose line no
+        // longer holds the old name, is not safe to edit as it stands: red
+        // wins over every other tier. A name that cannot be checked by text
+        // (an implicit occurrence, init, subscript, callAsFunction) keeps
+        // its tier rather than being judged.
+        if isStale(path) {
             tier = .redStale
-            if !reasons.contains(.sessionEdited) {
-                reasons.append(.sessionEdited)
-            }
+            reasons.append(.fileNewerThanUnit)
+        }
+        if !occ.roles.contains(.implicit),
+           sources.holds(name: baseName, path: path, line: line, column: column) == false {
+            tier = .redStale
+            reasons.append(.nameNotAtRange)
         }
 
         return RenameRange(
@@ -521,8 +530,41 @@ struct RenamePlan: Codable {
 }
 
 struct IndexFreshness: Codable {
-    let lastBuilt: String?
-    let filesEditedThisSession: Int
+    /// Files among the plan's ranges that changed after the index last read
+    /// them; their ranges are red with `file_newer_than_unit`.
+    let staleFiles: Int
+}
+
+/// Source lines read once per plan, to check that the old name stands at a
+/// range. Compared as UTF-8 bytes, which is what an index column counts.
+final class SourceLines {
+    private var files: [String: [ArraySlice<UInt8>]?] = [:]
+
+    /// Names the check does not judge: they appear in source under another
+    /// spelling (a type name for `init`, brackets for `subscript`, a call
+    /// for `callAsFunction`) or not at all.
+    static let uncheckable: Set<String> = ["init", "deinit", "subscript", "callAsFunction"]
+
+    /// Whether `name` starts at `line`:`column` (1-based, UTF-8 bytes),
+    /// optionally inside backticks; nil when that cannot be judged.
+    func holds(name: String, path: String, line: Int, column: Int) -> Bool? {
+        guard !name.isEmpty, !Self.uncheckable.contains(name),
+              name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" })
+        else { return nil }
+        if files[path] == nil {
+            files[path] = (try? Data(contentsOf: URL(fileURLWithPath: path)))
+                .map { Array($0).split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) }
+        }
+        guard let lines = files[path] ?? nil else { return nil }
+        guard line >= 1, line <= lines.count, column >= 1 else { return false }
+        let text = lines[line - 1]
+        var start = text.startIndex + column - 1
+        guard start <= text.endIndex else { return false }
+        if start < text.endIndex, text[start] == UInt8(ascii: "`") {
+            start += 1
+        }
+        return text[start...].starts(with: Array(name.utf8))
+    }
 }
 
 /// Column-encoding contract: for `source == .indexstore`, `column` and
@@ -628,8 +670,8 @@ enum RenameReason: String, Codable {
     case macroAdjacent = "macro_adjacent"
     case sourcekitLspOnly = "sourcekit_lsp_only"
     case lspDidNotEcho = "lsp_did_not_echo"
-    case sessionEdited = "session_edited"
     case fileNewerThanUnit = "file_newer_than_unit"
+    case nameNotAtRange = "name_not_at_range"
     case sdkSymbol = "sdk_symbol"
     case rangeEndComputedUnverified = "range_end_computed_unverified"
     case compileCommandsMissing = "compile_commands_missing"
