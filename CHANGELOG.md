@@ -26,6 +26,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   from the released commit, and checks GitHub's digest of the uploaded binary.
   The workflow and Dependabot's Actions config are removed.
 
+### Fixed
+- Answers come only from the units that match the sources as they stand. A
+  store keeps every unit it was given — one per platform variant and target,
+  older ones beside newer ones — and IndexStoreDB answered from all of them:
+  an edited file answered twice, once at stale lines; a definition could come
+  back at its stale line; a file that was moved away kept answering. Per main
+  file and module, every unit at least as new as the source now answers, else
+  the newest; none for a source that is gone. On the audited store
+  (mrinaldhillon/ios-kit#53), `find_references` for three types went from
+  129, 119 and 103 rows to 73, 85 and 64, with rows in missing files 27 → 0
+  and rows whose line lacks the name 88 → 0; files without a stale unit
+  answer exactly as before. (#11)
+- The server sees the store as it changes. It read the store once, at open,
+  and kept that view for the whole session, so units Xcode wrote later were
+  never seen; it now re-reads the units before a query when the store changed.
+  The index is also opened at launch (upstream `aba5286`), so the first query
+  does not wait for it. (#11)
+
+### Added
+- `scripts/xcindex-query.py` calls a binary's MCP tools from the terminal;
+  `--summary` counts the rows in missing files and the rows whose line lacks
+  the name. It is how a release and a branch build are compared on a real
+  store.
+
 ## [1.3.3] - 2026-12-10
 
 ### Fixed
