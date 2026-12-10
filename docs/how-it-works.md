@@ -77,6 +77,24 @@ newer unit, with nothing to reset between sessions.
 
 **Warn, never act.** The plugin does not trigger builds on your behalf.
 
+## What the index does not cover
+
+Xcode indexes what its schemes build. A Swift file outside every target it
+builds has no unit: a local package's test targets, which run only under
+`swift test`, are the common case. Answers cannot include uses in those
+files, so `xcindex` says where they are:
+
+- `status` lists the Swift files under the project with no unit, by
+  directory.
+- An answer whose name also appears in such files names them, for example
+  "Uses may be missing: 'Reading' also appears in 11 Swift files the index
+  has no unit for: …". A word search finds the uses there.
+- `plan_rename` adds the `uses_outside_index` warning, and `blast_radius`
+  says its dependents and covering tests may be missing.
+
+The project's files come from `git ls-files` (tracked and unignored), or a
+walk that skips hidden and vendored trees outside a git checkout.
+
 ## DerivedData resolution
 
 Finding the right `Index.noindex/DataStore` from a project path:
