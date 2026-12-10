@@ -95,13 +95,16 @@ enum FixtureBuilder {
     ///     (persists the SwiftPM cache across invocations). Pass `nil`
     ///     for a fresh throwaway dir per call.
     ///   - triple: Build for this target triple instead of the host's (for
-    ///     example `arm64e-apple-macosx14.0`). A second triple gives a source
-    ///     file a second unit, as a platform variant does in an Xcode store.
+    ///     example `arm64-apple-ios27.3-simulator`). A second platform gives a
+    ///     source file a second unit, as a simulator or device variant does in
+    ///     an Xcode store.
+    ///   - sdk: The `xcrun` SDK name the triple needs (`iphonesimulator`).
     static func buildSPMIndex(
         packagePath: URL,
         sourceDir: URL,
         reuseScratch: URL?,
-        triple: String? = nil
+        triple: String? = nil,
+        sdk: String? = nil
     ) throws -> BuiltIndex {
         let scratch: URL
         if let reuseScratch {
@@ -127,7 +130,7 @@ enum FixtureBuilder {
             "-c", "debug",
             // Swift 6.4's swiftbuild backend skips indexing unless asked.
             "--enable-index-store"
-        ] + (triple.map { ["--triple", $0] } ?? [])
+        ] + (triple.map { ["--triple", $0] } ?? []) + (try sdk.map { ["--sdk", try sdkPath($0)] } ?? [])
 
         // Drain stdout/stderr concurrently. Without this, big builds
         // (TCA with macro deps) overflow the 16KB pipe buffer and
@@ -259,9 +262,15 @@ enum FixtureBuilder {
 
     private static func locateIndexStore(in scratch: URL) throws -> String {
         let fm = FileManager.default
-        let swiftbuild = scratch.appendingPathComponent("out/Products/Debug/index/store")
-        if fm.fileExists(atPath: swiftbuild.path) {
-            return swiftbuild.path
+        // swiftbuild writes the store under the configuration's products
+        // folder: Debug for the host, Debug-<platform> for another platform.
+        let products = scratch.appendingPathComponent("out/Products")
+        for configuration in (try? fm.contentsOfDirectory(atPath: products.path))?.sorted() ?? []
+            where configuration.hasPrefix("Debug") {
+            let store = products.appendingPathComponent("\(configuration)/index/store")
+            if fm.fileExists(atPath: store.path) {
+                return store.path
+            }
         }
         let triples = try fm.contentsOfDirectory(
             at: scratch,
@@ -276,6 +285,13 @@ enum FixtureBuilder {
             }
         }
         throw FixtureError.indexStoreNotFound(scratch.path)
+    }
+
+    private static func sdkPath(_ name: String) throws -> String {
+        guard let out = runCommand("/usr/bin/xcrun", args: ["--sdk", name, "--show-sdk-path"]),
+              case let path = out.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty
+        else { throw FixtureError.sdkNotFound(name) }
+        return path
     }
 
     private static func resolveSwift() throws -> String {
@@ -295,6 +311,7 @@ enum FixtureBuilder {
         case swiftNotFound
         case swiftBuildFailed(status: Int32, stderr: String, stdout: String)
         case indexStoreNotFound(String)
+        case sdkNotFound(String)
 
         var description: String {
             switch self {
@@ -308,6 +325,8 @@ enum FixtureBuilder {
                 """
             case .indexStoreNotFound(let scratch):
                 return "No index store found under \(scratch). SwiftPM did not emit an index."
+            case .sdkNotFound(let name):
+                return "xcrun found no \(name) SDK."
             }
         }
     }

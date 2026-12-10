@@ -31,11 +31,12 @@ struct CurrentUnitsTests {
         let before = try FixtureBuilder.buildSPMIndex(packagePath: package, sourceDir: sources, reuseScratch: nil)
         defer { before.cleanup() }
         try Self.prepend(lines: Self.shift, to: sources.appendingPathComponent("UserService.swift"))
-        // An arm64e build gives the edited file a second unit, as the arm64 and
-        // arm64e device variants do in an Xcode store; its older unit stays
-        // beside it. (Apple silicon only: no x86_64 toolchain is needed.)
+        // An iOS simulator build gives the edited file a second unit, as the
+        // simulator and device variants do in an Xcode store; its older macOS
+        // unit stays beside it.
         let after = try FixtureBuilder.buildSPMIndex(
-            packagePath: package, sourceDir: sources, reuseScratch: nil, triple: "arm64e-apple-macosx14.0"
+            packagePath: package, sourceDir: sources, reuseScratch: nil,
+            triple: "arm64-apple-ios27.3-simulator", sdk: "iphonesimulator"
         )
         defer { after.cleanup() }
         try FixtureBuilder.mergeStore(after.storePath, into: before.storePath)
