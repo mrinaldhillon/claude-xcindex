@@ -131,7 +131,6 @@ Exposed under `mcp__xcindex__*` (project-level `.mcp.json` install) or
 - **`swift-blast-radius`** — triggers on "what does this file affect?". Skips shotgun reads.
 - **`swift-rename-symbol`** — triggers on committed rename requests. Delegates to a subagent so the main context doesn't balloon.
 - **`SessionStart` hook** — reports index freshness up front.
-- **`PostToolUse` hook** (Edit/Write/MultiEdit) — tracks Swift/ObjC edits so stale results are annotated. Never triggers a build.
 - **`PreToolUse` hook** (Grep) — when Claude is about to grep Swift/ObjC source (`*.swift`/`*.m`/`*.mm` glob, `type: swift`, or a Swift file path), injects a one-line reminder that the semantic xcindex tools and skills exist. Non-blocking — the Grep proceeds either way; free-text searches (TODOs, log messages) are unaffected.
 
 ## Troubleshooting
@@ -170,7 +169,7 @@ claude-xcindex/
 ├── skills/                        # refactor-plan, find-refs, blast-radius, rename
 ├── agents/swift-refactor-specialist.md
 ├── commands/                      # /xcindex-setup, /xcindex-status
-├── hooks/                         # session-start.sh, post-edit.sh, pre-grep.sh
+├── hooks/                         # session-start.sh, pre-grep.sh
 ├── scripts/                       # dev-only: build.sh, fixtures, benchmarks
 └── Makefile                       # dev task runner (build, test, lint, format)
 ```

@@ -52,31 +52,30 @@ unit predates the file's last edit.
 
 ## Freshness
 
-The index only refreshes when you build in Xcode. If Claude is editing
-Swift files, the index immediately falls behind those files. The plugin
-handles this with two hooks and one rule:
+Xcode re-indexes edited files on its own while the project is open, and on
+a build. Until it does, the index holds a file's older lines. `xcindex`
+never builds; it says which files are behind.
 
-**Hooks.**
-- A `SessionStart` hook scans the project at session start and prints a
-  note if source files are newer than the index.
-- A `PostToolUse` hook on `Edit|Write|MultiEdit` records the paths of
-  edited Swift/ObjC files to a session state file in `$TMPDIR`.
+**Per file, from the index's own dates.** A file is *stale* when it changed
+after the newest unit that answers for it. That holds whoever changed the
+file (Claude, you, a `git checkout`), and clears as soon as Xcode writes a
+newer unit, with nothing to reset between sessions.
 
-**Rule.** Every MCP tool response calls `Freshness.staleNote(involvedPaths:)`
-and appends a warning when returned paths overlap the session-edited set.
-So if `find_references` returns 10 results and 3 of them are in files
-Claude edited this session, Claude sees:
+- Every answer names the stale files it mentions:
 
-> Note: AppDelegate.swift, UserService.swift were edited this session
-> after the index was built; results may be stale.
+  > ⚠️  Changed since the index last read them: UserService.swift. Their
+  > lines in this answer may be off until Xcode re-indexes them (it does so
+  > on its own while the project is open).
 
-**Hooks warn, never act.** The plugin does not trigger builds on your
-behalf. Auto-rebuilds fight the user — you decide when to rebuild.
+- `status` lists every stale file the index answers for.
+- `plan_rename` marks a range red when its file is stale
+  (`file_newer_than_unit`) or when the old name no longer stands at its line
+  and column (`name_not_at_range`), so a plan never offers a stale range as
+  green.
+- The `SessionStart` hook prints a cheap whole-project note: how many Swift
+  files are newer than the store's newest write.
 
-The session state file's path is derived identically in three places
-that *must* stay in sync byte-for-byte (see `CLAUDE.md` for the full
-contract): the Swift code, `hooks/session-start.sh`, and
-`hooks/post-edit.sh`. The `FreshnessTests` suite protects that contract.
+**Warn, never act.** The plugin does not trigger builds on your behalf.
 
 ## DerivedData resolution
 

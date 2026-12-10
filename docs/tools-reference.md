@@ -179,9 +179,9 @@ when you suspect the index is stale.
 }
 ```
 
-The per-session stale-file tracking lives in the `SessionStart` and
-`PostToolUse` hooks, not in this tool's return — `status` reports
-index health, the hooks report live edits.
+`staleFiles` lists every indexed source file that changed after the newest
+unit that answers for it (decided per file from the index's own unit dates),
+and `staleFileCount` counts them.
 
 ---
 
@@ -213,7 +213,7 @@ because sourcekit-lsp's reconciliation pass needs a workspace root.
   "oldName": "UserService",
   "newName": "AccountService",
   "generatedAt": "2026-04-20T06:13:12Z",
-  "indexFreshness": { "lastBuilt": null, "filesEditedThisSession": 0 },
+  "indexFreshness": { "staleFiles": 0 },
   "ranges": [
     {
       "path": "/Users/…/UserService.swift",
@@ -263,7 +263,7 @@ discoverable inside the plan itself.
 | `green-indexstore`    | Indexstore-only match; LSP not consulted or returned empty.  |
 | `yellow-disagreement` | Indexstore and LSP disagree, or range end unverifiable.      |
 | `yellow-lsp-only`     | LSP found this range but indexstore didn't (macro sites).    |
-| `red-stale`           | File was edited this session — rebuild before trusting.      |
+| `red-stale`           | The old name is not at the range, or the file changed after the index last read it. Do not apply as is. |
 
 ### Refusals
 
@@ -298,7 +298,11 @@ was classified. Known codes:
 - `sourcekit_lsp_only` — LSP saw this range; indexstore did not.
 - `lsp_did_not_echo` — indexstore saw this range but LSP did not
   echo it back (the range is downgraded to yellow-disagreement).
-- `session_edited` — file was edited this Claude Code session.
+- `file_newer_than_unit` — the file changed after the index last read it.
+- `name_not_at_range` — the old name does not stand at this line and
+  column of the file as it is now (an older build's line, or a reference
+  written another way, such as `Self`). Not checked for `init`, `deinit`,
+  `subscript`, `callAsFunction` and implicit occurrences.
 - `range_end_computed_unverified` — identifier byte length could
   not be verified (operators, subscripts, labels).
 - `sdk_symbol`, `synthesized_symbol`, `objc_bridge`,
@@ -339,7 +343,7 @@ and wire up `compile_commands.json` for the current project.
 | ----------------------------- | ---------------------------------------------------------------------- |
 | `SOURCEKIT_LSP_PATH`          | Override the auto-detected sourcekit-lsp binary path.                  |
 | `XCINDEX_DISABLE_PLAN_RENAME` | Set to `1` to make `plan_rename` refuse every request (kill switch).   |
-| `CLAUDE_PROJECT_DIR`          | Overrides CWD for session-edited-file tracking across hooks and tool.  |
+| `CLAUDE_PROJECT_DIR`          | The project the session-start hook checks and the server opens at launch; overrides CWD. |
 
 ---
 

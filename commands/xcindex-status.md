@@ -19,9 +19,8 @@ Report, in this order:
 
 1. **Index store path** — the resolved `Index.noindex/DataStore` directory.
 2. **Last index update timestamp** — when Xcode last wrote the index.
-3. **Stale files** — any Swift files the user has edited this session that
-   are newer than the index. If the status response includes a
-   `results may be stale` note on any path, surface it prominently.
+3. **Stale files** — the status response's list of files changed since the
+   index last read them. Surface it prominently when it is not empty.
 4. **Recommendation** — one of:
    - **Up to date** — "Tools are ready. Ask about references, overrides, conformances, or blast radius."
    - **Stale** — show the exact rebuild command for the detected project:

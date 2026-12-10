@@ -90,7 +90,7 @@ explains *why*, not *how*.
 ```sh
 cd service
 swift test --parallel           # all tests, fresh index per run
-swift test --filter FreshnessTests
+swift test --filter StalenessTests
 swift test --filter 'IndexQuerier/findRefs'
 ```
 

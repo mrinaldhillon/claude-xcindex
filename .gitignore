@@ -34,3 +34,6 @@ tests/coverage/*-coverage-summary.json
 # Optimizer scratch (run_eval.py creates ephemeral command files here)
 .claude/commands/
 workspace/
+
+# Python bytecode (scripts/*.py)
+__pycache__/

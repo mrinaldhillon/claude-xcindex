@@ -59,8 +59,6 @@ The source tree:
   file, module, output file, write time) and chooses the ones that answer:
   per main file and module, every unit at least as new as the source, else
   the newest; none for a source that is gone.
-- `service/Sources/xcindex/Freshness.swift` — session-edited-file tracking
-  shared with the bash hooks via a state file in `$TMPDIR`.
 - `service/Sources/xcindex/DerivedData.swift` — resolves the IndexStore
   DataStore path from a project path.
 - `service/Sources/xcindex/Models.swift` — internal wire types used by
@@ -72,11 +70,6 @@ add a dispatch case in `Dispatcher.handle`, add a `handle<Op>` method on
 
 ### Contracts that must stay in sync
 
-- **Session state file path** is derived in *three* places and must match
-  byte-for-byte: `service/Sources/xcindex/Freshness.swift#stateFilePath`,
-  `hooks/session-start.sh`, `hooks/post-edit.sh`. Format:
-  `$TMPDIR/xcindex-edited-<sha1(cwd) first 12 chars>.txt`, one absolute path
-  per line. `CLAUDE_PROJECT_DIR` overrides `cwd` in all three.
 - **Op dispatch**: each `op` string in `Request` (Models.swift) must have a
   matching case in `RequestProcessor.handle` and a corresponding MCP tool in
   `ToolDefinitions.all`.
@@ -96,14 +89,18 @@ new units.
 
 ### Freshness model
 
-The index only updates when the user builds in Xcode. Claude editing files
-invalidates it. We track this without triggering builds:
+Xcode re-indexes edited files on its own while the project is open, and on a
+build; the plugin never builds. Staleness is decided per file by the server
+from the index's own dates: a file is stale when it changed after the newest
+unit that answers for it (`IndexQuerier.fileState`), whoever changed it, and
+stops being stale as soon as Xcode writes a newer unit.
 
-- `SessionStart` hook truncates the state file and prints a freshness note.
-- `PostToolUse` hook on `Edit|Write|MultiEdit` appends edited Swift/ObjC paths
-  to the state file.
-- Every MCP tool response calls `Freshness.staleNote(involvedPaths:)` and
-  appends a warning if any returned path was edited this session.
+- Every answer names the files it mentions that are stale (`Response.staleFiles`,
+  formatted by `Dispatcher.staleNote`); `status` lists every stale file.
+- `plan_rename` marks ranges in stale files red (`file_newer_than_unit`), and
+  any range whose line no longer holds the old name red (`name_not_at_range`).
+- The `SessionStart` hook prints a cheap whole-project note: how many Swift
+  files are newer than the store's newest write.
 
 Hooks **warn, never act** — no automatic builds. This is deliberate.
 
@@ -133,7 +130,7 @@ the session state file stays keyed on the raw CWD.
 - `.claude-plugin/plugin.json` — plugin manifest (name, version, description).
 - `.mcp.json` — MCP server registration; uses `${CLAUDE_PLUGIN_ROOT}` so paths
   resolve wherever Claude Code installs the plugin.
-- `hooks/hooks.json` — declares the `SessionStart` and `PostToolUse` hooks.
+- `hooks/hooks.json` — declares the `SessionStart` and `PreToolUse` (Grep) hooks.
 - `skills/*/SKILL.md` — frontmatter `description` is what Claude scans to
   decide whether to load a skill; this is the load-bearing trigger, not the
   body.
