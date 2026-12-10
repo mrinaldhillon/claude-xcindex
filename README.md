@@ -5,7 +5,6 @@
 Semantic Swift/ObjC symbol lookups for Claude Code, powered by Xcode's
 on-disk SourceKit index.
 
-[![build](https://github.com/drewalth/claude-xcindex/actions/workflows/build.yml/badge.svg)](https://github.com/drewalth/claude-xcindex/actions/workflows/build.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-plugin-8A63D2)](https://claude.com/claude-code)
 
@@ -21,8 +20,11 @@ when the index is stale rather than acting.
 
 ## Requirements
 
-- macOS 14 (Sonoma) or later — `indexstore-db` requires macOS 14+.
-- Xcode 16 or later with command-line tools (`xcode-select --install`).
+- A Mac with Apple silicon on macOS 27.3 or later. The released binary is
+  arm64 only.
+- Xcode 27.3 or later (Swift 6.4), selected with `xcode-select`. Projects are
+  read from the index it writes for the iOS 27.3 and macOS 27.3 SDKs; older
+  Xcode versions are not supported.
 - [Claude Code](https://claude.com/claude-code).
 - An Xcode project (`.xcodeproj` / `.xcworkspace`) built at least once.
 
@@ -143,8 +145,10 @@ catalogue in [docs/troubleshooting.md](docs/troubleshooting.md).
 ```sh
 make build-debug    # debug build
 make test           # run tests (expects external fixtures checked out)
-make test_ci        # run tests as CI does — skips uncheckout fixtures
+make test_ci        # run tests without the external fixtures
 make test-hooks     # bash regression tests for the hooks
+make ci             # the full CI, run locally (scripts/ci.sh)
+make release        # cut a release from origin's main (scripts/release.sh)
 make help           # list all dev targets
 ```
 
@@ -152,7 +156,8 @@ make help           # list all dev targets
 need those repos checked out under `tests/fixtures/`. On a fresh clone they
 aren't present and the suites **fail by design** — a silent skip would register
 as a passing test with zero assertions. Either run `make test_ci`
-(sets `XCINDEX_ALLOW_FIXTURE_SKIP=1` and skips them, exactly as CI does), or
+(sets `XCINDEX_ALLOW_FIXTURE_SKIP=1` and skips them), run `make ci`, which
+fetches them at their pinned SHAs, or
 fetch the fixtures first: `scripts/fetch-fixture.sh tca` and
 `scripts/fetch-fixture.sh swift-log`.
 

@@ -5,11 +5,11 @@ basics for getting your changes merged.
 
 ## Prerequisites
 
-- macOS 14+ with Xcode 16+
-- Swift 6.1+
+- A Mac with Apple silicon on macOS 27.3+, with Xcode 27.3+ (Swift 6.4)
+  selected. Older toolchains and Intel Macs are not supported.
 - [Claude Code](https://claude.com/claude-code) for end-to-end testing
 - Optional: [SwiftFormat](https://github.com/nicklockwood/SwiftFormat)
-  (`brew install swiftformat`) — CI enforces it
+  (`brew install swiftformat`) — `make ci` enforces it
 
 ## Getting started
 
@@ -21,8 +21,16 @@ make test
 ```
 
 `make help` lists all developer targets (`build`, `test`, `test_ci`,
-`lint`, `format`). They wrap the dev scripts under `scripts/` and are the
-same targets CI runs.
+`lint`, `format`, `ci`, `release`). They wrap the dev scripts under
+`scripts/`.
+
+CI runs on your Mac, not on GitHub: GitHub Actions is turned off for this
+repository, because macOS runners are costly and the hosted images lack
+Xcode 27.3. Run `make ci` (`scripts/ci.sh`) before opening a pull request and
+paste its step summary into the description. It runs lint, the hook and
+release-script tests, a release build, the Swift tests, the canary coverage
+check, and the TCA and swift-log fixtures at their pinned SHAs; the complete
+log path is printed last.
 
 First-time setup sanity check:
 
@@ -181,18 +189,19 @@ Idempotent — safe to re-run when adding a new area.
 
 ## Releasing (maintainers)
 
-Releases are automated on every push to `main`:
+Releases are cut on a maintainer's Mac with `make release`
+(`scripts/release.sh`; `--dry-run` previews without publishing):
 
-1. semantic-release analyzes the merged commits since the last tag.
-2. If any `feat:` / `fix:` / `feat!:` commits exist, it bumps the
-   version in the generated GitHub release notes and writes a
-   `.release-version` file.
-3. The next CI job builds a universal binary
-   (`arm64 + x86_64`), codesigns it ad-hoc, and uploads it to the
-   release.
-4. The `bin/run` launcher's `/releases/latest/download/` URL
-   resolves to the new asset automatically — no plugin.json
-   version bump is needed for users to pick up the new binary.
+1. It clones origin's `main` into a temporary directory, so the release sees
+   only this fork's tags and the binary is built from the released commit.
+2. It runs `scripts/ci.sh` there, external fixtures included.
+3. It builds the arm64 release binary and signs it ad hoc.
+4. semantic-release analyzes the commits since the last tag. If any
+   `feat:` / `fix:` / `feat!:` commits exist, it sets `plugin.json`'s
+   version, commits and tags it, and creates the GitHub release.
+5. The script uploads the binary as the release's `xcindex` asset and
+   checks GitHub's digest of it against the local one. The `bin/run`
+   launcher's `/releases/latest/download/` URL then resolves to it.
 
 To preview what the next release will contain:
 
