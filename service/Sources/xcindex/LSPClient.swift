@@ -228,7 +228,7 @@ actor LSPClient {
             throw LSPClientError.processTerminated
         }
 
-        // Reads current on-disk contents; session-edited buffers are
+        // Reads current on-disk contents; files changed after their unit are
         // tiered as red-stale by the planner, not synced here.
         let uri = DocumentURI(fileURL)
         if !openedDocuments.contains(uri) {

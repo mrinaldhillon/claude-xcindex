@@ -217,7 +217,7 @@ enum ExternalFixtureHarness {
         )
 
         let querier = try await IndexQuerier.open(storePath: fixture.storePath)
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: querier, isDisabled: false)
 
         var perSymbol: [ExternalSymbolResult] = []
         var verifiedCount = 0

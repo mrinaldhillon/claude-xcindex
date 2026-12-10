@@ -168,7 +168,7 @@ struct CoverageHarnessTests {
     func runCoverageHarness() async throws {
         let fixture = try FixtureHolder.shared()
         let querier = try await IndexQuerier.open(storePath: fixture.storePath)
-        let planner = RenamePlanner(querier: querier, editedFiles: [], isDisabled: false)
+        let planner = RenamePlanner(querier: querier, isDisabled: false)
 
         let truthURL = Self.groundTruthURL()
         let truthData = try Data(contentsOf: truthURL)

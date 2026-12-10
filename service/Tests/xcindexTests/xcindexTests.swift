@@ -1,7 +1,7 @@
 // Top-level test file for the `xcindex` test target.
 //
 // Suites are split into dedicated files alongside this one:
-//   - FreshnessTests.swift         — unit tests for the hook-contract module.
+//   - StalenessTests.swift         — per-file staleness from the index's unit dates.
 //   - DerivedDataLocatorTests.swift — unit tests for the resolver.
 //   - IndexQuerierTests.swift      — integration tests against a real
 //                                     IndexStore built from the canary

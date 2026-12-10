@@ -86,6 +86,8 @@ struct Response: Codable {
     var status: StatusResult?
     var blastRadius: BlastRadiusResult?
     var renamePlan: RenamePlan?
+    /// Files named in this answer that changed after the index last read them.
+    var staleFiles: [String]?
 
     init(error: String) {
         self.error = error
