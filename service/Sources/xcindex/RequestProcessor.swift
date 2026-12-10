@@ -506,15 +506,22 @@ extension RequestProcessor {
         lspBinaryOverrideForTesting = binary
     }
 
-    /// Tear down every cached sourcekit-lsp subprocess. Called on
-    /// normal EOF and from the SIGINT/SIGTERM handlers in main.swift —
-    /// idempotent per `LSPClient.shutdown()`.
+    /// Tear down every cached sourcekit-lsp subprocess and close every index
+    /// database. Called on normal EOF and from the SIGINT/SIGTERM handlers in
+    /// main.swift; idempotent.
+    ///
+    /// Dropping the queriers closes their IndexStoreDB databases, and a closed
+    /// database is moved to `v13/saved` under its `$TMPDIR/xcindex-db-<key>`
+    /// folder. The next server start takes `saved` over and imports only the
+    /// units that changed, instead of building the database again from the
+    /// whole store.
     func shutdownAll() async {
         let clients = Array(lspClientCache.values)
         lspClientCache.removeAll()
         for client in clients {
             await client.shutdown()
         }
+        querierCache.removeAll()
     }
 
     /// Pick a sensible workspace root to hand to sourcekit-lsp.
