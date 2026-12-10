@@ -175,13 +175,24 @@ when you suspect the index is stale.
   "indexMtime": "2026-04-19T09:22:31Z",
   "staleFileCount": 0,
   "staleFiles": [],
-  "summary": "Index store found at … (last modified 2026-04-19T09:22:31Z)."
+  "summary": "Index store found at … (last modified 2026-04-19T09:22:31Z).",
+  "projectRoot": "/Users/me/MyApp",
+  "uncoveredFiles": ["Packages/Core/Tests/CoreTests/AuthTests.swift"]
 }
 ```
 
 `staleFiles` lists every indexed source file that changed after the newest
 unit that answers for it (decided per file from the index's own unit dates),
-and `staleFileCount` counts them.
+and `staleFileCount` counts them. `uncoveredFiles` lists the Swift files
+under `projectRoot` that have no index unit, relative to it: files outside
+every target Xcode builds, such as a local package's tests. Answers cannot
+include uses in them. The project root comes from `projectPath`, else from
+the DerivedData folder's `WorkspacePath`; when neither is known the list is
+not computed.
+
+Every answer whose name also appears in such a file says so, naming the
+files; `blast_radius` says its dependents and covering tests may be missing
+when any exist.
 
 ---
 
@@ -328,6 +339,8 @@ reconciliation. Common codes:
 - `sourcekit_lsp_protocol_error` — server returned an LSP `ResponseError`.
 - `sourcekit_lsp_error` — catch-all for unexpected error types; see stderr.
 - `lsp_file_read_failed` — could not read the declaration file for `didOpen`.
+- `uses_outside_index` — the old name also appears in Swift files the index
+  has no unit for (listed after the plan); uses there are not in it.
 - `compile_commands_missing` — `.xcodeproj` workspace lacks
   `compile_commands.json` or `buildServer.json`.
 - `sourcekit_lsp_needs_compile_commands` — .xcodeproj + LSP returned empty.

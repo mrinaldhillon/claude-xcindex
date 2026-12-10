@@ -10,6 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- The index's blind spots are reported. A Swift file outside every target Xcode
+  builds (a local package's tests, run only by `swift test`) has no unit, so no
+  answer can include uses there, and nothing said so. `status` now lists those
+  files by directory (with `projectPath`, or the DerivedData folder's
+  `WorkspacePath`). An answer whose name also appears in one names those
+  files, `plan_rename` adds the `uses_outside_index` warning, and
+  `blast_radius` says its dependents and covering tests may be missing. On
+  the audited project (mrinaldhillon/ios-kit#53), `status` lists the 32
+  package test files the report counted, and `find_references` for `Reading`
+  names the 11 of them that mention it. (#12)
+
+## [2.0.1] - 2026-12-10
+
+
 ### Fixed
 - Staleness is decided per file from the index's own unit dates. A file is
   stale when it changed after the newest unit that answers for it, whoever
