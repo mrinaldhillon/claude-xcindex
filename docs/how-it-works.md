@@ -80,7 +80,9 @@ newer unit, with nothing to reset between sessions.
 ## The lookup database
 
 IndexStoreDB builds a lookup database (LMDB) from each store, under
-`$TMPDIR/xcindex-db-<last 60 characters of the store path>/v13/`. Each
+`$TMPDIR/xcindex-db-<hash of the store's full path><readable tail>/v13/`.
+The hash keeps clones and worktrees of one project apart: their package
+stores all end in `.build/index-build/<triple>/debug/index/store`. Each
 server process works in a folder of its own, `p<pid>-<random>`, named after
 its operating-system process ID, so two sessions' servers never write to one
 database. When a server shuts down (Claude Code closes its input, or it gets
