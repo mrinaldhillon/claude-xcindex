@@ -23,9 +23,6 @@ will be released before public details are published.
 `xcindex` is a local-only MCP plugin. It:
 
 - Reads Xcode's on-disk symbol index from your `DerivedData/` directory.
-- Writes a session-state file under `$TMPDIR/xcindex-edited-*.txt`
-  containing paths of Swift/ObjC files edited in the current Claude Code
-  session.
 - Downloads a matching release binary from GitHub on first use and caches
   it under the plugin directory.
 - Speaks MCP over stdio to the Claude Code CLI.

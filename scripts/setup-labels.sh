@@ -31,7 +31,7 @@ ensure_label "question"         "d876e3" "Further information requested"
 ensure_label "released"         "ededed" "Landed in a tagged release"
 
 # Project-specific area labels — make it easy to filter by subsystem.
-ensure_label "freshness"    "fbca04" "Index freshness / session-edit tracking"
+ensure_label "freshness"    "fbca04" "Index freshness / staleness per file"
 ensure_label "index"        "1d76db" "IndexStoreDB queries or data shape"
 ensure_label "mcp-protocol" "5319e7" "MCP server / JSON-RPC surface"
 ensure_label "plugin"       "0e8a16" "Claude Code plugin packaging, hooks, skills"

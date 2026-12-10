@@ -32,13 +32,12 @@ will exist and `xcindex` can read it.
 
 ## "N Swift file(s) newer than the index."
 
-Expected if you've been editing. The plugin's `SessionStart` and
-`PostToolUse` hooks detect this automatically and annotate MCP tool
-responses with `results may be stale` for edited files.
+Expected if you've been editing. Xcode re-indexes changed files on its own
+while the project is open, or on a build. Until then, answers name the
+files that changed after the index last read them, and `status` lists them.
 
-**Fix:** build in Xcode to refresh. Or ignore — stale annotations tell
-Claude which specific results to treat cautiously, and the rest of the
-index is still authoritative.
+**Fix:** keep the project open in Xcode, or build. The rest of the index
+stays authoritative meanwhile.
 
 ## Tools don't appear in Claude Code
 

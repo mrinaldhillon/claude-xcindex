@@ -11,8 +11,9 @@ Trigger on phrasing like "rename X to Y", "change fetchUser to loadUser",
 committed to the rename. If they're still scoping ("what would this rename
 touch", "preview the rename", "is it safe to rename X") use swift-refactor-plan
 first — it produces the plan, this skill executes it. Skip when the rename is
-local to a single file (just use Edit directly) or when the index is stale and
-the user hasn't rebuilt in Xcode (rebuild first or the rename will miss sites).
+local to a single file (just use Edit directly). Ranges marked red are not to
+be applied as they stand: their file changed after the index last read it, or
+the old name is not at that spot. Confirm each by reading it.
 
 # What this skill does
 
