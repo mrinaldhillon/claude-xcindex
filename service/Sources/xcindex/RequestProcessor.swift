@@ -49,7 +49,8 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            return Self.naming(stale: querier, Response(occurrences: querier.findRefs(symbolName: symbolName)))
+            let found = Self.naming(stale: querier, Response(occurrences: querier.findRefs(symbolName: symbolName)))
+            return Self.covering(found, querier: querier, request: request, name: symbolName)
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -78,7 +79,8 @@ actor RequestProcessor {
         do {
             let querier = try await makeQuerier(request)
             let found = querier.findDefinition(usr: usr).map { [$0] } ?? []
-            return Self.naming(stale: querier, Response(occurrences: found))
+            let named = Self.naming(stale: querier, Response(occurrences: found))
+            return Self.covering(named, querier: querier, request: request, name: found.first?.symbolName)
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -92,7 +94,9 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            return Self.naming(stale: querier, Response(occurrences: querier.findOverrides(usr: usr)))
+            let found = querier.findOverrides(usr: usr)
+            let named = Self.naming(stale: querier, Response(occurrences: found))
+            return Self.covering(named, querier: querier, request: request, name: found.first?.symbolName)
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -106,7 +110,9 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            return Self.naming(stale: querier, Response(occurrences: querier.findConformances(usr: usr)))
+            let found = querier.findConformances(usr: usr)
+            let named = Self.naming(stale: querier, Response(occurrences: found))
+            return Self.covering(named, querier: querier, request: request, name: found.first?.symbolName)
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -123,6 +129,9 @@ actor RequestProcessor {
             let radius = querier.blastRadius(filePath: filePath)
             var response = Response(blastRadius: radius)
             response.staleFiles = querier.staleFiles(among: [filePath] + radius.affectedFiles)
+            if let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath) {
+                response.uncoveredFiles = querier.uncoveredSources(under: root).map { Coverage.relative($0, to: root) }
+            }
             return response
         } catch {
             return Response(error: error.localizedDescription)
@@ -138,7 +147,12 @@ actor RequestProcessor {
                 indexStorePath: request.indexStorePath
             )
             let querier = try await querierForStore(storePath)
-            return Response(status: querier.status(storePath: storePath))
+            var status = querier.status(storePath: storePath)
+            if let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: storePath) {
+                status.projectRoot = root
+                status.uncoveredFiles = querier.uncoveredSources(under: root).map { Coverage.relative($0, to: root) }
+            }
+            return Response(status: status)
         } catch {
             // Surface the real failure rather than a synthetic "fresh
             // empty index": a broken store, missing libIndexStore, or
@@ -154,6 +168,22 @@ actor RequestProcessor {
         var named = response
         named.staleFiles = querier.staleFiles(among: (response.occurrences ?? []).map(\.path))
         return named
+    }
+
+    /// `response` with the files the index has no unit for that mention
+    /// `name`, when a project root is known.
+    private static func covering(
+        _ response: Response, querier: IndexQuerier, request: Request, name: String?
+    ) -> Response {
+        guard let name, case let base = RenamePlanner.baseName(of: name), !base.isEmpty,
+              let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath)
+        else { return response }
+        let mentioning = Coverage.files(querier.uncoveredSources(under: root), mentioning: base)
+        guard !mentioning.isEmpty else { return response }
+        var covered = response
+        covered.uncoveredFiles = mentioning.map { Coverage.relative($0, to: root) }
+        covered.uncoveredName = base
+        return covered
     }
 
     // MARK: - planRename
@@ -183,7 +213,12 @@ actor RequestProcessor {
                 request: request,
                 querier: querier
             )
-            var response = Response(renamePlan: reconciled)
+            var response = Self.covering(
+                Response(renamePlan: reconciled), querier: querier, request: request, name: reconciled.oldName
+            )
+            if response.uncoveredFiles != nil {
+                response.renamePlan = withWarnings(reconciled, appending: [.usesOutsideIndex])
+            }
             response.staleFiles = staleInPlan
             return response
         } catch {

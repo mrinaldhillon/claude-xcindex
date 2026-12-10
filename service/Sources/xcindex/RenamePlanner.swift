@@ -659,6 +659,9 @@ enum RenameWarning: String, Codable, Equatable {
     case sourcekitLspNeedsCompileCommands = "sourcekit_lsp_needs_compile_commands"
     case compileCommandsMissing = "compile_commands_missing"
     case lspFileReadFailed = "lsp_file_read_failed"
+    /// The old name appears in Swift files the index has no unit for; the
+    /// plan cannot include uses there.
+    case usesOutsideIndex = "uses_outside_index"
 }
 
 enum RenameReason: String, Codable {

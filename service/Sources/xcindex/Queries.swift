@@ -20,6 +20,7 @@ import IndexStoreDB
 final class IndexQuerier {
     private let db: IndexStoreDB
     private let reader: UnitReader
+    let storePath: String
     private let unitsDirectory: String
     private var table = UnitTable(units: [])
     private var unitsDirectoryWrite: Date?
@@ -50,6 +51,7 @@ final class IndexQuerier {
             listenToUnitEvents: false
         )
         self.reader = reader
+        self.storePath = storePath
         self.unitsDirectory = (storePath as NSString).appendingPathComponent("v5/units")
         try refresh()
     }
@@ -426,6 +428,11 @@ extension IndexQuerier {
     /// Every source file the index answers for that changed after its newest unit.
     func staleSourceFiles() -> [String] {
         newestUnitWrite.keys.filter { fileState($0) == .stale }.sorted()
+    }
+
+    /// The Swift sources under `root` that no answering unit covers.
+    func uncoveredSources(under root: String) -> [String] {
+        Coverage.swiftSources(under: root).filter { fileState($0) == .noUnit }
     }
 
     /// Index paths may be real (`/private/var/...`) where callers pass links.

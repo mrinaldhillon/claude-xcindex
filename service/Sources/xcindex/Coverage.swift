@@ -1,0 +1,127 @@
+import Foundation
+
+/// What the index does not cover. A Swift file outside every target Xcode
+/// builds (a local package's tests, which run only under `swift test`) has no
+/// unit, so no answer can include a use there. `Coverage` finds those files
+/// and the ones among them that mention a name.
+enum Coverage {
+    /// The project's root directory: from `projectPath` (the directory of an
+    /// `.xcodeproj`/`.xcworkspace`, or the directory itself), else from the
+    /// DerivedData container's `info.plist` `WorkspacePath`; nil when neither
+    /// says.
+    static func projectRoot(projectPath: String?, storePath: String) -> String? {
+        if let projectPath, !projectPath.isEmpty {
+            let url = URL(fileURLWithPath: projectPath)
+            if ["xcodeproj", "xcworkspace"].contains(url.pathExtension) {
+                return url.deletingLastPathComponent().path
+            }
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: projectPath, isDirectory: &isDirectory) {
+                return isDirectory.boolValue ? url.path : url.deletingLastPathComponent().path
+            }
+        }
+        // <container>/Index.noindex/DataStore → <container>/info.plist
+        let container = URL(fileURLWithPath: storePath).deletingLastPathComponent().deletingLastPathComponent()
+        guard let data = try? Data(contentsOf: container.appendingPathComponent("info.plist")),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              var workspace = plist["WorkspacePath"] as? String
+        else { return nil }
+        if workspace.hasSuffix("/project.xcworkspace") {
+            workspace = String(workspace.dropLast("/project.xcworkspace".count))
+        }
+        return URL(fileURLWithPath: workspace).deletingLastPathComponent().path
+    }
+
+    /// Directory names never searched: vendored or generated trees.
+    static let pruned: Set<String> = [".git", ".build", "Pods", "node_modules", "DerivedData", "Carthage"]
+
+    /// The Swift sources under `root`: the git checkout's tracked and
+    /// unignored files, else a walk that skips hidden and vendored trees.
+    /// Package manifests are left out; they are never part of a target.
+    static func swiftSources(under root: String) -> [String] {
+        let listed = gitSwiftFiles(under: root) ?? walkSwiftFiles(under: root)
+        return listed.filter { ($0 as NSString).lastPathComponent != "Package.swift" }.sorted()
+    }
+
+    private static func gitSwiftFiles(under root: String) -> [String]? {
+        guard runCommand("/usr/bin/git", args: ["-C", root, "rev-parse", "--is-inside-work-tree"])?
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "true",
+            let out = runCommand("/usr/bin/git", args: [
+                "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.swift"
+            ])
+        else { return nil }
+        return out.split(separator: "\0").map { (root as NSString).appendingPathComponent(String($0)) }
+    }
+
+    private static func walkSwiftFiles(under root: String) -> [String] {
+        var found: [String] = []
+        var pending = [root]
+        let fm = FileManager.default
+        while let directory = pending.popLast() {
+            guard let entries = try? fm.contentsOfDirectory(atPath: directory) else { continue }
+            for entry in entries where !entry.hasPrefix(".") && !pruned.contains(entry) {
+                let path = (directory as NSString).appendingPathComponent(entry)
+                var isDirectory: ObjCBool = false
+                guard fm.fileExists(atPath: path, isDirectory: &isDirectory) else { continue }
+                if isDirectory.boolValue {
+                    pending.append(path)
+                } else if entry.hasSuffix(".swift") {
+                    found.append(path)
+                }
+            }
+        }
+        return found
+    }
+
+    /// The files among `files` that contain `name` as a whole word (bytes, so
+    /// an identifier inside a longer one does not count).
+    static func files(_ files: [String], mentioning name: String) -> [String] {
+        let needle = Array(name.utf8)
+        guard !needle.isEmpty else { return [] }
+        return files.filter { path in
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return false }
+            return containsWord(Array(data), needle)
+        }
+    }
+
+    private static func isWordByte(_ byte: UInt8) -> Bool {
+        (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5A)
+            || (byte >= 0x61 && byte <= 0x7A) || byte == 0x5F || byte >= 0x80
+    }
+
+    private static func containsWord(_ haystack: [UInt8], _ needle: [UInt8]) -> Bool {
+        guard haystack.count >= needle.count else { return false }
+        var index = 0
+        while index + needle.count <= haystack.count {
+            if haystack[index] == needle[0], haystack[index ..< index + needle.count].elementsEqual(needle) {
+                let before = index == 0 || !isWordByte(haystack[index - 1])
+                let afterIndex = index + needle.count
+                let after = afterIndex == haystack.count || !isWordByte(haystack[afterIndex])
+                if before, after {
+                    return true
+                }
+            }
+            index += 1
+        }
+        return false
+    }
+
+    /// `files` grouped by their directory relative to `root`, with counts,
+    /// largest first.
+    static func byDirectory(_ files: [String], under root: String) -> [(directory: String, count: Int)] {
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        let counts = Dictionary(grouping: files) { path -> String in
+            let relative = path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
+            let directory = (relative as NSString).deletingLastPathComponent
+            return directory.isEmpty ? "." : directory
+        }.mapValues(\.count)
+        return counts.map { (directory: $0.key, count: $0.value) }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.directory < $1.directory }
+    }
+
+    /// `path` relative to `root` when under it.
+    static func relative(_ path: String, to root: String) -> String {
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
+    }
+}

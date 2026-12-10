@@ -211,7 +211,9 @@ private enum ToolDefinitions {
         description: "Check the freshness of the Xcode index for a project. " +
             "Returns the index store path, its last write, and every indexed source file that " +
             "changed after the index last read it (decided per file from the index's own unit " +
-            "dates, whoever changed the file). " +
+            "dates, whoever changed the file), and, with projectPath, the Swift files under the " +
+            "project that have no index unit (outside every built target), whose uses no answer " +
+            "can include. " +
             "Call this first if you suspect the index is stale, or at session start when working " +
             "on a large Swift project.",
         inputSchema: Schema.object(
@@ -320,6 +322,9 @@ enum Dispatcher {
         if capped.isEmpty {
             lines.append("No references found for '\(symbolName)'.")
             lines.append("Check that the project has been built in Xcode and the symbol name is exact.")
+            if let note = uncoveredNote(resp) {
+                lines.append("\n⚠️  \(note)")
+            }
         } else {
             let suffix = truncated ? " (showing first \(capped.count))" : ""
             lines.append("Found \(occurrences.count) reference(s) for '\(symbolName)'\(suffix):\n")
@@ -327,6 +332,9 @@ enum Dispatcher {
                 lines.append("  \(occ.path):\(occ.line):\(occ.column)  [\(occ.roles.joined(separator: ", "))]")
             }
             if let note = staleNote(resp.staleFiles) {
+                lines.append("\n⚠️  \(note)")
+            }
+            if let note = uncoveredNote(resp) {
                 lines.append("\n⚠️  \(note)")
             }
             if truncated {
@@ -394,7 +402,8 @@ enum Dispatcher {
         guard let occ = occurrences.first else {
             return .init(content: [text("No definition found for USR '\(usr)'.")])
         }
-        let noteSuffix = staleNote(resp.staleFiles).map { "\n\n⚠️  \($0)" } ?? ""
+        let noteSuffix = [staleNote(resp.staleFiles), uncoveredNote(resp)]
+            .compactMap { $0 }.map { "\n\n⚠️  \($0)" }.joined()
         return .init(content: [text("\(occ.symbolName) defined at:\n  \(occ.path):\(occ.line):\(occ.column)\(noteSuffix)")])
     }
 
@@ -424,7 +433,7 @@ enum Dispatcher {
         for occ in occurrences {
             lines.append("  \(occ.path):\(occ.line)  (\(occ.symbolName))")
         }
-        if let note = staleNote(resp.staleFiles) {
+        for note in [staleNote(resp.staleFiles), uncoveredNote(resp)].compactMap({ $0 }) {
             lines.append("\n⚠️  \(note)")
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
@@ -456,7 +465,7 @@ enum Dispatcher {
         for occ in occurrences {
             lines.append("  \(occ.symbolName)  at \(occ.path):\(occ.line)")
         }
-        if let note = staleNote(resp.staleFiles) {
+        for note in [staleNote(resp.staleFiles), uncoveredNote(resp)].compactMap({ $0 }) {
             lines.append("\n⚠️  \(note)")
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
@@ -493,6 +502,15 @@ extension Dispatcher {
 
         if let note = staleNote(resp.staleFiles) {
             lines.append("\n⚠️  \(note)")
+        }
+        if let uncovered = resp.uncoveredFiles, !uncovered.isEmpty {
+            let places = Coverage.byDirectory(uncovered, under: "").prefix(3)
+                .map { "\($0.directory) (\($0.count))" }.joined(separator: ", ")
+            lines.append(
+                "\n⚠️  Dependents and covering tests may be missing: \(uncovered.count) Swift "
+                    + "file\(uncovered.count == 1 ? "" : "s") under the project have no index unit (\(places)); "
+                    + "uses there are not counted. status lists them."
+            )
         }
 
         return .init(content: [text(lines.joined(separator: "\n"))])
@@ -568,6 +586,25 @@ extension Dispatcher {
             )
         }
 
+        if status.projectRoot == nil {
+            lines.append(
+                "\nCoverage not checked: pass projectPath to list the Swift files the index has no unit for."
+            )
+        } else if status.uncoveredFiles.isEmpty {
+            lines.append("\nEvery Swift file under the project has an index unit.")
+        } else {
+            lines.append(
+                "\nSwift files with no index unit (\(status.uncoveredFiles.count)); answers cannot include uses in them:"
+            )
+            for group in Coverage.byDirectory(status.uncoveredFiles, under: "") {
+                lines.append("  \(group.directory) (\(group.count))")
+            }
+            lines.append(
+                "They are outside every target Xcode builds (a local package's tests, for one); "
+                    + "a word search finds uses there."
+            )
+        }
+
         return .init(content: [text(lines.joined(separator: "\n"))])
     }
 
@@ -624,7 +661,7 @@ extension Dispatcher {
                     + "files' text, not confirmed by the compiler. Review them before editing; see warnings."
             )
         }
-        if let note = staleNote(resp.staleFiles) {
+        for note in [staleNote(resp.staleFiles), uncoveredNote(resp)].compactMap({ $0 }) {
             lines.append("")
             lines.append("⚠️  \(note)")
         }
@@ -642,6 +679,16 @@ extension Dispatcher {
         let names = files.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
         return "\(staleHeader): \(names). Their lines in this answer may be off until Xcode re-indexes them "
             + "(it does so on its own while the project is open)."
+    }
+
+    /// The note for an answer whose name also appears in Swift files the
+    /// index has no unit for, or nil.
+    private static func uncoveredNote(_ resp: Response) -> String? {
+        guard let name = resp.uncoveredName, let files = resp.uncoveredFiles, !files.isEmpty else { return nil }
+        let shown = files.prefix(5).joined(separator: ", ") + (files.count > 5 ? ", …" : "")
+        let count = files.count == 1 ? "1 Swift file" : "\(files.count) Swift files"
+        return "Uses may be missing: '\(name)' also appears in \(count) the index has no unit for: "
+            + "\(shown). A word search finds the uses there."
     }
 
     private static func text(_ string: String) -> Tool.Content {
