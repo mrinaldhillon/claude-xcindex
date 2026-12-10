@@ -67,17 +67,10 @@ run_hook "{\"file_path\":\"$p1/Foo.swift\"}" "$p1" "$t1"
 sf1=$(state_file_for "$p1" "$t1")
 [[ -f "$sf1" ]] || fail "case1: state file not created at contract path '$sf1'"
 grep -qxF "$p1/Foo.swift" "$sf1" || fail "case1: edited path not recorded in '$sf1'"
-case "$output" in
-    *"'Foo.swift' was edited"*) ;;
-    *) fail "case1: expected stale-warning for Foo.swift, got: '$output'" ;;
-esac
-# Plain PostToolUse stdout only reaches the transcript; the note must travel as
-# additionalContext for Claude to see it.
-[[ "$(printf '%s' "$output" | plutil -extract hookSpecificOutput.hookEventName raw -o - - 2>/dev/null)" == PostToolUse ]] \
-    || fail "case1: expected PostToolUse JSON envelope, got: '$output'"
-printf '%s' "$output" | plutil -extract hookSpecificOutput.additionalContext raw -o - - >/dev/null 2>&1 \
-    || fail "case1: expected additionalContext in output, got: '$output'"
-ok 'Swift edit recorded at the Freshness.swift contract path + warns via additionalContext'
+# A recorded edit is silent: answers that name the file already carry the stale
+# warning, and a note per edit was 393 notes in one audited session (#9).
+[[ -z "$output" ]] || fail "case1: a recorded edit must send nothing, got: '$output'"
+ok 'Swift edit recorded at the Freshness.swift contract path, silently'
 
 # ── Case 2: CLAUDE_PROJECT_DIR drives the hash, not cwd ───────────────────────
 # Run from an unrelated cwd; the state file must still be keyed on the project
@@ -131,9 +124,10 @@ p7="$root/case7/proj"; t7="$root/case7/tmp"
 run_hook "{\"file_path\":\"$p7/Dup.swift\"}" "$p7" "$t7"
 run_hook "{\"file_path\":\"$p7/Dup.swift\"}" "$p7" "$t7"
 [[ "$status" -eq 0 ]] || fail "case7: expected exit 0, got $status"
+[[ -z "$output" ]] || fail "case7: a repeat edit must send nothing, got: '$output'"
 count=$(grep -cxF "$p7/Dup.swift" "$(state_file_for "$p7" "$t7")")
 [[ "$count" -eq 1 ]] || fail "case7: duplicate edit should be recorded once, found $count entries"
-ok 'duplicate edit of the same file recorded once'
+ok 'duplicate edit of the same file recorded once, silently'
 
 # ── Case 8: empty tool input is a no-op ──────────────────────────────────────
 p8="$root/case8/proj"; t8="$root/case8/tmp"
@@ -176,8 +170,11 @@ esac
 ok 'trap backstop forces exit 0 and emits a diagnostic on abnormal abort'
 
 # ── Case 11: a filename with JSON metacharacters still yields valid JSON ─────
+# The failure note is the one note left, so drive it with an unwritable TMPDIR.
 p11="$root/case11/proj"; t11="$root/case11/tmp"
+mkdir -p "$t11"; chmod 555 "$t11"
 run_hook "{\"file_path\":\"$p11/We\\\"ird\\\\Name.swift\"}" "$p11" "$t11"
+chmod 755 "$t11"
 [[ "$status" -eq 0 ]] || fail "case11: expected exit 0, got $status"
 ctx=$(printf '%s' "$output" | plutil -extract hookSpecificOutput.additionalContext raw -o - - 2>/dev/null) \
     || fail "case11: output is not valid JSON: '$output'"

@@ -128,8 +128,8 @@ mkdir -p "$home5/Library/Developer/Xcode/DerivedData/Cur-abc123/Index.noindex/Da
 run_hook "$p5" "$home5"
 [[ "$status" -eq 0 ]] || fail "case5: expected exit 0, got $status (output: '$output')"
 case "$output" in
-    *"Index is current for Cur"*) ;;
-    *) fail "case5: expected 'Index is current for Cur', got: '$output'" ;;
+    *"Index for Cur: no Swift file is newer than its last write"*) ;;
+    *) fail "case5: expected 'Index for Cur: no Swift file is newer …', got: '$output'" ;;
 esac
 ok 'populated index with no newer sources → "Index is current"'
 
@@ -151,8 +151,8 @@ touch -t 200001010000 "$ds5b"             # frozen root, stamped AFTER mkdir bum
 run_hook "$p5b" "$home5b"
 [[ "$status" -eq 0 ]] || fail "case5b: expected exit 0, got $status (output: '$output')"
 case "$output" in
-    *"Index is current for Frozen"*) ;;
-    *) fail "case5b: root-mtime regression — expected 'Index is current for Frozen', got: '$output'" ;;
+    *"Index for Frozen: no Swift file is newer than its last write"*) ;;
+    *) fail "case5b: root-mtime regression — expected 'Index for Frozen: no Swift file is newer …', got: '$output'" ;;
 esac
 ok 'frozen store root with a fresh nested write reads as current, not stale'
 
@@ -226,8 +226,8 @@ EOF
 run_hook "$p8" "$root/home8" "$SHIM8:$SHIM:$PATH"
 [[ "$status" -eq 0 ]] || fail "case8: expected exit 0, got $status (output: '$output')"
 case "$output" in
-    *"Index is current for Handled"*) ;;
-    *) fail "case8: expected 'Index is current for Handled', got: '$output'" ;;
+    *"Index for Handled: no Swift file is newer than its last write"*) ;;
+    *) fail "case8: expected 'Index for Handled: no Swift file is newer …', got: '$output'" ;;
 esac
 ok 'relative custom DerivedData location resolves to the unhashed container'
 
@@ -270,8 +270,8 @@ touch -t 201001010000 "$p9/F.swift"
 run_hook "$p9" "$home9" "$SHIM9:$SHIM:$PATH"
 [[ "$status" -eq 0 ]] || fail "case9: expected exit 0, got $status (output: '$output')"
 case "$output" in
-    *"Index is current for Prov"*) ;;
-    *) fail "case9: expected 'Index is current for Prov' (provenance must beat mtime), got: '$output'" ;;
+    *"Index for Prov: no Swift file is newer than its last write"*) ;;
+    *) fail "case9: expected 'Index for Prov: no Swift file is newer …' (provenance must beat mtime), got: '$output'" ;;
 esac
 ok 'WorkspacePath provenance selects the correct container over a newer-mtime mismatch'
 
@@ -328,8 +328,8 @@ touch -t 200101010000 "$dd12/Wt-other/Index.noindex/DataStore"
 run_hook "$root/case12/link" "$home12"
 [[ "$status" -eq 0 ]] || fail "case12: expected exit 0, got $status (output: '$output')"
 case "$output" in
-    *"for Wt (last built 2000-01-01"*) ;;
-    *) fail "case12: expected this checkout's index (built 2000-01-01), got: '$output'" ;;
+    *"Index for Wt: "*"(2000-01-01"*) ;;
+    *) fail "case12: expected this checkout's index (written 2000-01-01), got: '$output'" ;;
 esac
 ok "symlinked CWD: the same-named DerivedData folder whose WorkspacePath matches wins"
 
@@ -346,5 +346,26 @@ case "$output" in
     *) fail "case13: another checkout's index must not be used, got: '$output'" ;;
 esac
 ok "a DerivedData folder owned by another checkout is never used"
+
+# ── Case 14: the note's wording ──────────────────────────────────────────────
+# No branch may name tools "xcindex_*" (no tool has that prefix), call the index
+# "current" from one mtime comparison, or say a build in Xcode is needed (Xcode
+# re-indexes on its own while the project is open) (#9).
+for c in 1 5 6; do
+    case "$c" in
+        1) run_hook "$p1" ;;
+        5) run_hook "$p5" "$home5" ;;
+        6) run_hook "$p6" "$home6" ;;
+    esac
+    case "$output" in
+        *"xcindex_"*|*"Index is current"*|*"Build in Xcode"*)
+            fail "case14: note from case $c uses retired wording: '$output'" ;;
+    esac
+done
+case "$output" in
+    *"xcindex MCP tools"*) ;;
+    *) fail "case14: expected the stale note to name the xcindex MCP tools, got: '$output'" ;;
+esac
+ok 'no note says "xcindex_*", "Index is current" or "Build in Xcode"'
 
 printf '\nAll %d session-start hook checks passed.\n' "$PASS"

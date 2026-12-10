@@ -79,6 +79,22 @@ assert_nudged 'glob *.m (ObjC) triggers the nudge'
 run_env '{"pattern":"foo","glob":"*.mm"}'
 assert_nudged 'glob *.mm (ObjC++) triggers the nudge'
 
+# ── The nudge states the index's limits ──────────────────────────────────────
+# The index has no entries for files outside the Xcode build (a local package's
+# tests), so a word search still finds uses it misses (#9). The nudge must not
+# promise "no false positives" or send Claude away from a word search.
+run_env '{"pattern":"foo","glob":"*.swift"}'
+ctx=$(printf '%s' "$output" | plutil -extract hookSpecificOutput.additionalContext raw -o - - 2>/dev/null) \
+    || fail "nudge text: output is not valid JSON: '$output'"
+case "$ctx" in
+    *"no false positives"*|*"Continue with Grep only"*) fail "nudge text overclaims the index: '$ctx'" ;;
+esac
+case "$ctx" in
+    *"no entries for files outside the Xcode build"*) ;;
+    *) fail "nudge text: expected it to say which files have no index entries, got: '$ctx'" ;;
+esac
+ok 'the nudge names the index limits and does not overclaim'
+
 # ── No Swift signal → silent ─────────────────────────────────────────────────
 run_env '{"pattern":"TODO"}'
 assert_silent 'free-text grep (pattern only) stays silent'

@@ -348,7 +348,7 @@ else
         pass "No Swift files newer than the index."
     else
         fail "$stale Swift file(s) newer than the index." \
-             "Build the project in Xcode to refresh, or expect stale results from xcindex_* queries."
+             "Xcode re-indexes them on its own while the project is open (or on a build); until then the xcindex MCP tools may show their old lines."
     fi
 fi
 
@@ -416,7 +416,7 @@ fi
 
 echo
 if [[ $EXIT -eq 0 ]]; then
-    echo "$(green 'All checks passed.') You're ready to use xcindex_* tools in Claude Code."
+    echo "$(green 'All checks passed.') The xcindex MCP tools are ready to use in Claude Code."
 else
     echo "$(red 'Some checks failed.') See remediation hints above."
 fi
