@@ -1,0 +1,79 @@
+import Foundation
+import Testing
+@testable import xcindex
+
+/// The rule `UnitTable.selectedOutputFiles` applies, on hand-made unit tables:
+/// per (main file, module), every unit at least as new as the source answers;
+/// when none is, the newest; a missing source answers nothing; units without a
+/// main file always answer.
+@Suite("Unit selection")
+struct UnitSelectionTests {
+    private static let base = Date(timeIntervalSince1970: 1_000_000)
+
+    private static func unit(
+        _ output: String, main: String, module: String = "App", at offset: TimeInterval
+    ) -> UnitInfo {
+        UnitInfo(
+            name: output, outputFile: output, mainFile: main, moduleName: module,
+            isSystem: false, modified: base.addingTimeInterval(offset)
+        )
+    }
+
+    private static func select(_ units: [UnitInfo], sources: [String: TimeInterval]) -> [String] {
+        UnitTable(units: units).selectedOutputFiles { path in
+            sources[path].map { base.addingTimeInterval($0) }
+        }
+    }
+
+    @Test("a unit older than its source does not answer beside a current one")
+    func olderUnitDropped() {
+        let picked = Self.select(
+            [Self.unit("sim.o", main: "/A.swift", at: 10), Self.unit("dev.o", main: "/A.swift", at: 30)],
+            sources: ["/A.swift": 20]
+        )
+        #expect(picked == ["dev.o"])
+    }
+
+    @Test("every current variant answers")
+    func currentVariantsKept() {
+        let picked = Self.select(
+            [Self.unit("sim.o", main: "/A.swift", at: 30), Self.unit("dev.o", main: "/A.swift", at: 40)],
+            sources: ["/A.swift": 20]
+        )
+        #expect(picked == ["dev.o", "sim.o"])
+    }
+
+    @Test("when every unit is older than the source, the newest answers")
+    func newestWhenAllOlder() {
+        let picked = Self.select(
+            [Self.unit("sim.o", main: "/A.swift", at: 10), Self.unit("dev.o", main: "/A.swift", at: 15)],
+            sources: ["/A.swift": 20]
+        )
+        #expect(picked == ["dev.o"])
+    }
+
+    @Test("a source that no longer exists answers nothing")
+    func missingSourceDropped() {
+        let picked = Self.select([Self.unit("gone.o", main: "/Gone.swift", at: 10)], sources: [:])
+        #expect(picked.isEmpty)
+    }
+
+    @Test("units without a main file always answer")
+    func moduleUnitsKept() {
+        let picked = Self.select([Self.unit("Foundation.pcm", main: "", at: 0)], sources: [:])
+        #expect(picked == ["Foundation.pcm"])
+    }
+
+    @Test("one source compiled into two modules is chosen per module")
+    func perModule() {
+        let picked = Self.select(
+            [
+                Self.unit("a-old.o", main: "/S.swift", module: "A", at: 10),
+                Self.unit("a-new.o", main: "/S.swift", module: "A", at: 30),
+                Self.unit("b-old.o", main: "/S.swift", module: "B", at: 12)
+            ],
+            sources: ["/S.swift": 20]
+        )
+        #expect(picked == ["a-new.o", "b-old.o"])
+    }
+}
