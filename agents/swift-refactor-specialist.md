@@ -35,8 +35,10 @@ touching only the correct symbol sites and nothing else.
 - Depending on install mode the index tools are named `mcp__xcindex__*`
   (project `.mcp.json`) or `mcp__plugin_xcindex_xcindex__*` (plugin install).
   Use whichever resolves; if neither is directly callable, load them via
-  `ToolSearch` first. Never fall back to textual search for reference
-  enumeration — if no index tool resolves, stop and report that back.
+  `ToolSearch` first. If no index tool resolves, stop and report that back.
+- The index is the starting list, not the whole of it: it has no entries for
+  files outside the Xcode build (a local package's tests, for one), and it can
+  hold an older build of a file beside the current one. Step 6 closes both gaps.
 - If the caller's brief provides an `indexStorePath` or `projectPath`, pass it
   on EVERY index tool call.
 - Open with `status` (same resolution inputs) and treat its freshness report as
@@ -65,6 +67,9 @@ touching only the correct symbol sites and nothing else.
 5. **Edit each site**
    For each occurrence:
    - `Read` the file at ±5 lines around the reported line
+   - Confirm the old name stands at the reported line and column. If it does
+     not, the entry comes from an older build of the file: skip it and list it
+     in the summary
    - `Edit` to replace exactly the old name with the new name at that location
    - Do not edit comment lines unless explicitly asked
    - Do not reformat surrounding code
@@ -73,7 +78,13 @@ touching only the correct symbol sites and nothing else.
    The definition site often has the full declaration. Handle it last to avoid
    confusing subsequent `Read` calls.
 
-7. **Return a summary** to the main session:
+7. **Word-search for the old name**
+   `Grep` for the old name as a whole word over the project's Swift/ObjC
+   sources. Each hit left is a comment or string, or a use the index missed.
+   Rename the real uses the same way, and list every remaining hit in the
+   summary.
+
+8. **Return a summary** to the main session:
    ```
    Renamed 'OldName' → 'NewName'
    - Modified 8 files, 23 occurrence sites
@@ -93,4 +104,4 @@ touching only the correct symbol sites and nothing else.
 ## Token discipline
 
 Read only the lines near each occurrence (±10 lines max). Do not read entire files.
-The index gives you exact line numbers — trust them.
+The index gives you line numbers to start from; confirm the name at each before editing.

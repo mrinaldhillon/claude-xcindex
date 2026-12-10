@@ -8,8 +8,10 @@ description: Find every semantic reference to a Swift or Objective-C symbol from
 Trigger on phrasing like "where is X called", "what uses X", "find all references
 to X", "callers of fetchUser", "who calls this", "what depends on Y", "trace the
 callers of Z", "estimate the impact of changing the signature of X". Reach for
-this skill BEFORE running rg/grep on .swift files, BEFORE reading multiple files
-to trace a call chain, and BEFORE editing any public API. For broader scoping
+this skill BEFORE reading multiple files to trace a call chain and BEFORE
+editing any public API. When every use matters (a rename, a deletion as unused,
+a signature change), follow it with a word search for the name: the index has
+no entries for files outside the Xcode build, such as a local package's tests. For broader scoping
 (sites + risks + recommended execution path) use swift-refactor-plan instead.
 Skip only when the symbol is obviously local to a single file or the user is
 searching string literals/comments (use Grep for those).
@@ -35,6 +37,10 @@ module. Grep cannot.
 3. **Read surgically.** Open only the files in the result, and only ±10 lines
    around each reported occurrence. Do not read whole files — the index already
    told you the lines that matter.
+
+4. **Cross-check when completeness matters.** A word search for the name finds
+   uses in files the index has no entries for; anything it finds that the index
+   did not is a use to add, or a comment or string to ignore.
 
 # Token-saving pattern
 
