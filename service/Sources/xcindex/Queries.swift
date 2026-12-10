@@ -350,9 +350,21 @@ extension IndexQuerier {
     func refresh() throws {
         let directoryWrite = (try? FileManager.default
             .attributesOfItem(atPath: unitsDirectory))?[.modificationDate] as? Date
-        if directoryWrite != unitsDirectoryWrite || table.units.isEmpty {
+        if table.units.isEmpty {
+            // First read, at open: a store that cannot be read is an error.
             table = try reader.read()
             unitsDirectoryWrite = directoryWrite
+        } else if directoryWrite != unitsDirectoryWrite {
+            // Mid-session, a read can meet a unit Xcode is still writing. Keep
+            // the units already registered and try again at the next query.
+            do {
+                table = try reader.read()
+                unitsDirectoryWrite = directoryWrite
+            } catch {
+                FileHandle.standardError.write(Data(
+                    "xcindex: re-reading the store's units failed (\(error)); answering from the previous units\n".utf8
+                ))
+            }
         }
 
         let written = Dictionary(
