@@ -28,6 +28,28 @@ The upside: queries are sub-millisecond after the first one in a session
 and match exactly what Xcode knows. The downside: if you haven't built
 the project recently, the index is stale.
 
+## Which units answer
+
+The index is made of *units*: one per compilation of a source file. A store
+keeps every unit it was given — one per platform variant and target a file
+was compiled for (simulator, device, macOS), and older ones beside newer
+ones — and IndexStoreDB answers from every unit it has loaded. Left alone,
+an edited file answers twice, once at its stale lines, and a file that was
+moved away keeps answering at a path that no longer exists.
+
+So `xcindex` chooses the units that answer. It reads each unit's main file,
+module, output file and write time (indexstore-db's `IndexStore` library),
+and per main file and module registers every unit at least as new as the
+source; when none is, the newest; for a source that no longer exists, none.
+Units without a main file (modules, precompiled headers) always answer. The
+database is opened with only those units registered.
+
+Before each query it checks the store's unit directory and the sources, and
+registers, drops or re-imports the units that changed, so units Xcode writes
+while a session runs are seen at the next query. One loss is accepted: code
+under `#if` that only one variant compiles is missing when that variant's
+unit predates the file's last edit.
+
 ## Freshness
 
 The index only refreshes when you build in Xcode. If Claude is editing
