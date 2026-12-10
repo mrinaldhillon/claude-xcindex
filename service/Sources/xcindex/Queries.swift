@@ -52,50 +52,6 @@ final class IndexQuerier {
         try refresh()
     }
 
-    /// Open the store's unit reader, then the querier.
-    static func open(storePath: String) async throws -> IndexQuerier {
-        let reader = try await UnitReader.open(storePath: storePath, libraryPath: indexStoreLibraryPath())
-        return try IndexQuerier(storePath: storePath, reader: reader)
-    }
-
-    /// Bring the registered units in line with the store and the sources:
-    /// re-read the store's units when its unit directory changed, choose the
-    /// units that answer, and register, drop, or re-import the difference.
-    func refresh() throws {
-        let directoryWrite = (try? FileManager.default
-            .attributesOfItem(atPath: unitsDirectory))?[.modificationDate] as? Date
-        if directoryWrite != unitsDirectoryWrite || table.units.isEmpty {
-            table = try reader.read()
-            unitsDirectoryWrite = directoryWrite
-        }
-
-        let written = Dictionary(
-            table.units.map { ($0.outputFile, $0.modified) },
-            uniquingKeysWith: { max($0, $1) }
-        )
-        var selected: [String: Date] = [:]
-        for output in table.selectedOutputFiles(sourceModified: UnitTable.fileModified) {
-            selected[output] = written[output]
-        }
-
-        let dropped = registered.keys.filter { selected[$0] == nil }
-        let added = selected.keys.filter { registered[$0] == nil }
-        let rewritten = selected.keys.filter { output in
-            guard let before = registered[output] else { return false }
-            return selected[output] != before
-        }
-        if !dropped.isEmpty {
-            db.removeUnitOutFilePaths(dropped, waitForProcessing: true)
-        }
-        if !added.isEmpty {
-            db.addUnitOutFilePaths(added, waitForProcessing: true)
-        }
-        if !rewritten.isEmpty {
-            db.processUnitsForOutputPathsAndWait(rewritten)
-        }
-        registered = selected
-    }
-
     // MARK: - occurrences(ofUSR:roles:) primitive
 
     /// Returns raw IndexStoreDB occurrences. Callers filter out system
@@ -376,6 +332,54 @@ final class IndexQuerier {
                 ? "Index store not found at \(storePath)."
                 : "Index store found at \(storePath) (last modified \(indexMtime!))."
         )
+    }
+}
+
+// MARK: - Opening and refreshing
+
+extension IndexQuerier {
+    /// Open the store's unit reader, then the querier.
+    static func open(storePath: String) async throws -> IndexQuerier {
+        let reader = try await UnitReader.open(storePath: storePath, libraryPath: indexStoreLibraryPath())
+        return try IndexQuerier(storePath: storePath, reader: reader)
+    }
+
+    /// Bring the registered units in line with the store and the sources:
+    /// re-read the store's units when its unit directory changed, choose the
+    /// units that answer, and register, drop, or re-import the difference.
+    func refresh() throws {
+        let directoryWrite = (try? FileManager.default
+            .attributesOfItem(atPath: unitsDirectory))?[.modificationDate] as? Date
+        if directoryWrite != unitsDirectoryWrite || table.units.isEmpty {
+            table = try reader.read()
+            unitsDirectoryWrite = directoryWrite
+        }
+
+        let written = Dictionary(
+            table.units.map { ($0.outputFile, $0.modified) },
+            uniquingKeysWith: { max($0, $1) }
+        )
+        var selected: [String: Date] = [:]
+        for output in table.selectedOutputFiles(sourceModified: UnitTable.fileModified) {
+            selected[output] = written[output]
+        }
+
+        let dropped = registered.keys.filter { selected[$0] == nil }
+        let added = selected.keys.filter { registered[$0] == nil }
+        let rewritten = selected.keys.filter { output in
+            guard let before = registered[output] else { return false }
+            return selected[output] != before
+        }
+        if !dropped.isEmpty {
+            db.removeUnitOutFilePaths(dropped, waitForProcessing: true)
+        }
+        if !added.isEmpty {
+            db.addUnitOutFilePaths(added, waitForProcessing: true)
+        }
+        if !rewritten.isEmpty {
+            db.processUnitsForOutputPathsAndWait(rewritten)
+        }
+        registered = selected
     }
 }
 
