@@ -68,6 +68,10 @@ struct StatusResult: Codable {
     let staleFileCount: Int
     let staleFiles: [String]
     let summary: String
+    /// The project root the coverage scan used; nil when none was known.
+    var projectRoot: String?
+    /// Swift files under the project root with no index unit, relative to it.
+    var uncoveredFiles: [String] = []
 }
 
 struct BlastRadiusResult: Codable {
@@ -88,6 +92,11 @@ struct Response: Codable {
     var renamePlan: RenamePlan?
     /// Files named in this answer that changed after the index last read them.
     var staleFiles: [String]?
+    /// Swift files the index has no unit for that mention the name asked
+    /// about (relative to the project root); for blast_radius, all of them.
+    var uncoveredFiles: [String]?
+    /// The name searched for in `uncoveredFiles`; nil for blast_radius.
+    var uncoveredName: String?
 
     init(error: String) {
         self.error = error
