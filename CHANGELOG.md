@@ -11,6 +11,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- The post-edit hook no longer sends a note on every Swift edit. v1.3.2 made
+  the hook run for the first time (before it, it read a variable Claude Code
+  never sets), and with it came a note per edit: 393 in one audited session
+  (mrinaldhillon/ios-kit#53). Answers that name an edited file already carry
+  the stale warning, so a recorded edit is now silent; the only note left is
+  the failure to record one. (#9)
+- The session-start note no longer says "Index is current" from a single
+  mtime comparison, names the tools `xcindex_*` (no tool has that prefix), or
+  prescribes a build in Xcode, which re-indexes edited files on its own while
+  the project is open. It states what the comparison shows, and that the index
+  has no entries for files outside the Xcode build, such as a local package's
+  tests. The doctor's text gets the same fixes. (#9)
+- The pre-grep note no longer promises "no false positives" or says Grep is
+  only for text searches: on the audited project a word search found uses the
+  index missed. `swift-refactor-specialist` confirms the name at each reported
+  line and ends a rename with a word search; `swift-find-references` says to
+  cross-check when every use matters. (#9)
+- A sourcekit-lsp client whose connection closed before the child was reaped
+  is evicted from the cache instead of being reused dead. (Upstream `dfaa53a`.)
+
+### Changed
+- The TCA coverage fixture is pinned to 1.26.2, which compiles under Swift 6.4
+  (Xcode 27); 1.25.5 does not. (Upstream `4d22de7`.)
+
+## [1.3.2] - 2026-11-30
+
+### Fixed
 - The post-edit and pre-grep hooks now read the JSON envelope Claude Code
   sends on stdin, with the tool's arguments under `tool_input`. They read
   `$CLAUDE_TOOL_INPUT` and top-level keys instead, which Claude Code does not
@@ -35,6 +62,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   fire (unchanged by this release). (Ported from upstream `c19bc1d` onto the
   fork's locator.)
 
+### Changed
+- `xcindex-doctor`'s freshness check runs the same single `find -newer` as the
+  session-start hook, against the same newest-write reference, and prunes
+  vendored trees. Measured on a project with SwiftPM checkouts under
+  `.build/`: 68 s → 1 s, and 9 false-stale files → 0, matching the hook.
+
+## [1.3.1] - 2026-10-30
+
+### Fixed
 - The four `swift-*` skills no longer carry their when-to-use guidance in
   frontmatter. Claude Code appends `when_to_use` to a skill's description in
   the skill listing, and a plugin's skill listing is in every session's
@@ -47,11 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `claude --plugin-dir . plugin details xcindex` on Claude Code 2.1.314:
   always-on ~1,645 → ~480 tokens.
 
-### Changed
-- `xcindex-doctor`'s freshness check runs the same single `find -newer` as the
-  session-start hook, against the same newest-write reference, and prunes
-  vendored trees. Measured on a project with SwiftPM checkouts under
-  `.build/`: 68 s → 1 s, and 9 false-stale files → 0, matching the hook.
+## [1.3.0] - 2026-08-05
 
 ### Added
 - `scripts/set-plugin-version.sh` refuses to move `plugin.json`'s version
