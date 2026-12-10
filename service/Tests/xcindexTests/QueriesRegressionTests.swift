@@ -22,9 +22,9 @@ struct QueriesRegressionTests {
     // MARK: - findRefs on fetchUser(id:)
 
     @Test("findRefs(\"fetchUser(id:)\") returns exactly the expected occurrences")
-    func fetchUserRefsSnapshot() throws {
+    func fetchUserRefsSnapshot() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
         let refs = querier.findRefs(symbolName: "fetchUser(id:)")
 
@@ -68,9 +68,9 @@ struct QueriesRegressionTests {
     // MARK: - findDefinition on UserService class
 
     @Test("findDefinition(UserService class USR) returns UserService.swift")
-    func userServiceDefinitionSnapshot() throws {
+    func userServiceDefinitionSnapshot() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
         let classUSR = try #require(
             querier.findSymbol(symbolName: "UserService").first { $0.kind == "class" }?.usr
@@ -90,9 +90,9 @@ struct QueriesRegressionTests {
     // MARK: - findOverrides on AppDelegate.setUp()
 
     @Test("findOverrides lists every subclass override of AppDelegate.setUp()")
-    func setUpOverridesSnapshot() throws {
+    func setUpOverridesSnapshot() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
         let all = querier.findRefs(symbolName: "setUp()")
         let base = try #require(
@@ -117,9 +117,9 @@ struct QueriesRegressionTests {
     // MARK: - findConformances on AuthManager protocol
 
     @Test("findConformances enumerates protocol witnesses by conforming type")
-    func authManagerConformancesSnapshot() throws {
+    func authManagerConformancesSnapshot() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
         let protoUSR = try #require(
             querier.findSymbol(symbolName: "AuthManager").first { $0.kind == "protocol" }?.usr
@@ -140,9 +140,9 @@ struct QueriesRegressionTests {
     // MARK: - blastRadius on UserService.swift
 
     @Test("blastRadius(UserService.swift) keeps its direct-dependent + test classification")
-    func userServiceBlastRadiusSnapshot() throws {
+    func userServiceBlastRadiusSnapshot() async throws {
         let fixture = try FixtureHolder.shared()
-        let querier = try IndexQuerier(storePath: fixture.storePath)
+        let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
         let result = querier.blastRadius(
             filePath: fixture.sourcePath("UserService.swift")

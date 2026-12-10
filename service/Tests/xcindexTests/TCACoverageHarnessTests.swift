@@ -10,14 +10,14 @@ import Testing
 @Suite("TCACoverageHarness", .serialized)
 struct TCACoverageHarnessTests {
     @Test("TCA fixture builds + reports per-symbol coverage (skips without checkout)")
-    func runTCACoverageHarness() throws {
+    func runTCACoverageHarness() async throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // xcindexTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // service
             .deletingLastPathComponent() // repo root
 
-        try ExternalFixtureHarness.run(
+        try await ExternalFixtureHarness.run(
             name: "tca",
             groundTruthURL: repoRoot.appendingPathComponent("tests/fixtures/tca/tca.json"),
             summaryURL: repoRoot.appendingPathComponent("tests/coverage/tca-coverage-summary.json")
