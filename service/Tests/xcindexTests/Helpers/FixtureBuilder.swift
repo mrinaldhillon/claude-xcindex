@@ -50,6 +50,38 @@ enum FixtureBuilder {
         )
     }
 
+    /// A private copy of the canary package in a temporary directory, for
+    /// tests that edit and rebuild sources. Building the committed fixture
+    /// in place would change it under the suites that share it.
+    static func copyCanaryPackage() throws -> URL {
+        let copy = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("xcindex-canary-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: canaryAppDir, to: copy)
+        return copy
+    }
+
+    /// Copy every unit and record file of the store at `source` that the store
+    /// at `destination` lacks, leaving one store that holds both builds: the
+    /// shape of an Xcode store that kept an older unit of an edited file.
+    static func mergeStore(_ source: String, into destination: String) throws {
+        let fm = FileManager.default
+        let from = (source as NSString).appendingPathComponent("v5")
+        let into = (destination as NSString).appendingPathComponent("v5")
+        // Relative subpaths: an enumerator's URLs come back with /private
+        // prefixed under $TMPDIR, which breaks prefix arithmetic on paths.
+        for relative in try fm.subpathsOfDirectory(atPath: from) {
+            let item = (from as NSString).appendingPathComponent(relative)
+            let target = (into as NSString).appendingPathComponent(relative)
+            var isDirectory: ObjCBool = false
+            fm.fileExists(atPath: item, isDirectory: &isDirectory)
+            if isDirectory.boolValue {
+                try fm.createDirectory(atPath: target, withIntermediateDirectories: true)
+            } else if !fm.fileExists(atPath: target) {
+                try fm.copyItem(atPath: item, toPath: target)
+            }
+        }
+    }
+
     /// Build an arbitrary SPM package and return the resulting
     /// IndexStore. Used by external-fixture tests (TCA, swift-log) that
     /// share canary's build pipeline but target a different package root.
@@ -62,10 +94,14 @@ enum FixtureBuilder {
     ///   - reuseScratch: Reuse this scratch root between test runs
     ///     (persists the SwiftPM cache across invocations). Pass `nil`
     ///     for a fresh throwaway dir per call.
+    ///   - triple: Build for this target triple instead of the host's (for
+    ///     example `arm64e-apple-macosx14.0`). A second triple gives a source
+    ///     file a second unit, as a platform variant does in an Xcode store.
     static func buildSPMIndex(
         packagePath: URL,
         sourceDir: URL,
-        reuseScratch: URL?
+        reuseScratch: URL?,
+        triple: String? = nil
     ) throws -> BuiltIndex {
         let scratch: URL
         if let reuseScratch {
@@ -91,7 +127,7 @@ enum FixtureBuilder {
             "-c", "debug",
             // Swift 6.4's swiftbuild backend skips indexing unless asked.
             "--enable-index-store"
-        ]
+        ] + (triple.map { ["--triple", $0] } ?? [])
 
         // Drain stdout/stderr concurrently. Without this, big builds
         // (TCA with macro deps) overflow the 16KB pipe buffer and
