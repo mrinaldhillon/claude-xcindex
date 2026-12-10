@@ -10,6 +10,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Staleness is decided per file from the index's own unit dates. A file is
+  stale when it changed after the newest unit that answers for it, whoever
+  changed it, and stops being stale once Xcode writes a newer unit. Every
+  answer names the stale files it mentions, and `status` lists every stale
+  file instead of saying it makes no comparison. This replaces the session
+  edit list: the post-edit hook, the state file in `$TMPDIR`, its three-place
+  path contract and the session-start truncation are gone. A compaction no
+  longer forgets edits, a re-indexed file no longer stays flagged, and edits
+  made outside Claude Code count. (#10)
+- `plan_rename` no longer hands over unchecked ranges as green. A range is
+  red when its file is stale (`file_newer_than_unit`) or when the old name
+  does not stand at its line and column in the file as it is now
+  (`name_not_at_range`, compared as bytes; not judged for `init`, `deinit`,
+  `subscript`, `callAsFunction` or implicit occurrences). A plan sourcekit-lsp
+  did not check says so in its text, not only in its warnings.
+  `indexFreshness` reports `staleFiles`; `filesEditedThisSession`, `lastBuilt`
+  and the `session_edited` reason are gone. On the audited store, a rename of
+  `Hearing` went from 24 green ranges to 7 red: all 7 are `Self` references,
+  where a 7-byte rename over the 4-byte `Self` would have corrupted the line.
+  (#10)
+
+## [2.0.0] - 2026-12-10
+
+
 ### Changed
 - **Breaking:** the supported floor is Xcode 27.3 (Swift 6.4, Swift 6
   language mode) on macOS 27.3, Apple silicon only. The package moves to
