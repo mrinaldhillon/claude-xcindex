@@ -93,25 +93,40 @@ extension UnitTable {
     /// - Parameter sourceModified: the source file's modification date, or
     ///   nil when the file does not exist.
     func selectedOutputFiles(sourceModified: (String) -> Date?) -> [String] {
-        var selected: [String] = []
-        var groups: [String: [UnitInfo]] = [:]
-        for unit in units {
-            if unit.mainFile.isEmpty {
-                selected.append(unit.outputFile)
-            } else {
-                groups["\(unit.mainFile)\u{0}\(unit.moduleName)", default: []].append(unit)
+        Self.selected(across: [self], sourceModified: sourceModified)[0]
+    }
+
+    /// The same rule over several stores' units together (Xcode's and a local
+    /// package's own): per (main file, module), every unit at least as new as
+    /// the source answers, whichever store holds it; when none is, the newest
+    /// across the stores. So one store's older unit cannot answer beside
+    /// another store's current one. Returns each store's selected output
+    /// files, in the order of `tables`.
+    static func selected(across tables: [UnitTable], sourceModified: (String) -> Date?) -> [[String]] {
+        var selected = Array(repeating: [String](), count: tables.count)
+        var groups: [String: [(store: Int, unit: UnitInfo)]] = [:]
+        for (store, table) in tables.enumerated() {
+            for unit in table.units {
+                if unit.mainFile.isEmpty {
+                    selected[store].append(unit.outputFile)
+                } else {
+                    let main = (unit.mainFile as NSString).resolvingSymlinksInPath
+                    groups["\(main)\u{0}\(unit.moduleName)", default: []].append((store, unit))
+                }
             }
         }
         for group in groups.values {
-            guard let modified = sourceModified(group[0].mainFile) else { continue }
-            let current = group.filter { $0.modified >= modified }
-            if current.isEmpty, let newest = group.max(by: { $0.modified < $1.modified }) {
-                selected.append(newest.outputFile)
+            guard let modified = sourceModified(group[0].unit.mainFile) else { continue }
+            let current = group.filter { $0.unit.modified >= modified }
+            if current.isEmpty, let newest = group.max(by: { $0.unit.modified < $1.unit.modified }) {
+                selected[newest.store].append(newest.unit.outputFile)
             } else {
-                selected.append(contentsOf: current.map(\.outputFile))
+                for entry in current {
+                    selected[entry.store].append(entry.unit.outputFile)
+                }
             }
         }
-        return selected.sorted()
+        return selected.map { $0.sorted() }
     }
 
     /// The source file's modification date, or nil when it does not exist.

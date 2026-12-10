@@ -569,6 +569,11 @@ extension Dispatcher {
             "Index store: \(status.indexStorePath)",
             "Last updated: \(status.indexMtime ?? "unknown")"
         ]
+        for store in status.additionalStores {
+            let written = IndexQuerier.newestDirectoryWrite(inTreeAt: store)
+                .map { ISO8601DateFormatter().string(from: $0) } ?? "unknown"
+            lines.append("Also read: \(store) (last updated \(written))")
+        }
 
         // Decided per file from the index's own unit dates: a file is listed
         // when it changed after the newest unit that answers for it.
@@ -586,26 +591,25 @@ extension Dispatcher {
             )
         }
 
-        if status.projectRoot == nil {
-            lines.append(
-                "\nCoverage not checked: pass projectPath to list the Swift files the index has no unit for."
-            )
-        } else if status.uncoveredFiles.isEmpty {
-            lines.append("\nEvery Swift file under the project has an index unit.")
-        } else {
-            lines.append(
-                "\nSwift files with no index unit (\(status.uncoveredFiles.count)); answers cannot include uses in them:"
-            )
-            for group in Coverage.byDirectory(status.uncoveredFiles, under: "") {
-                lines.append("  \(group.directory) (\(group.count))")
-            }
-            lines.append(
-                "They are outside every target Xcode builds (a local package's tests, for one); "
-                    + "a word search finds uses there."
-            )
-        }
+        lines.append(contentsOf: coverageLines(status))
 
         return .init(content: [text(lines.joined(separator: "\n"))])
+    }
+
+    /// The status lines on the Swift files the index has no unit for.
+    private static func coverageLines(_ status: StatusResult) -> [String] {
+        guard status.projectRoot != nil else {
+            return ["\nCoverage not checked: pass projectPath to list the Swift files the index has no unit for."]
+        }
+        guard !status.uncoveredFiles.isEmpty else {
+            return ["\nEvery Swift file under the project has an index unit."]
+        }
+        return [
+            "\nSwift files with no index unit (\(status.uncoveredFiles.count)); answers cannot include uses in them:"
+        ] + Coverage.byDirectory(status.uncoveredFiles, under: "").map { "  \($0.directory) (\($0.count))" } + [
+            "They are outside every target Xcode builds (a local package's tests, for one); "
+                + "a word search finds uses there."
+        ]
     }
 
     // MARK: plan_rename

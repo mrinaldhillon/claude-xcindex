@@ -3,65 +3,58 @@ import IndexStoreDB
 
 // MARK: - IndexStoreDB query helpers
 
-/// Wraps IndexStoreDB to run semantic queries against Xcode's pre-built index.
+/// Wraps IndexStoreDB to run semantic queries against Xcode's pre-built index,
+/// and against the stores local packages keep of their own (a package's test
+/// targets are indexed there and not in Xcode's store).
 ///
 /// Only the units that match the sources as they stand answer. A store keeps
 /// every unit it was ever given, one per platform variant and target, older
 /// ones beside newer ones, and IndexStoreDB answers from every unit it has
 /// loaded: an edited file answered twice, once at stale lines, and a deleted
-/// file kept answering. So the database is opened with explicit output units,
-/// and `refresh()` registers the units `UnitTable.selectedOutputFiles` picks.
+/// file kept answering. So each database is opened with explicit output units,
+/// and `refresh()` registers the units `UnitTable.selected(across:)` picks
+/// over all the stores together.
 ///
-/// `refresh()` also keeps the database live. With `listenToUnitEvents: false`
-/// IndexStoreDB reads the store once, at open, and this querier lives as long
-/// as the server; units Xcode wrote afterwards were never seen. Refreshing
-/// synchronously before each query, rather than listening, means a query
-/// never races the listener and an idle server does no work.
+/// `refresh()` also keeps the databases live. With `listenToUnitEvents: false`
+/// IndexStoreDB reads a store once, at open, and this querier lives as long as
+/// the server; units Xcode wrote afterwards were never seen. Refreshing
+/// synchronously before each query, rather than listening, means a query never
+/// races the listener and an idle server does no work.
 final class IndexQuerier {
-    private let db: IndexStoreDB
-    private let reader: UnitReader
+    /// Xcode's store first, then local packages' own stores.
+    private(set) var stores: [IndexStoreSource]
+    /// Xcode's store: the one the querier was opened for.
     let storePath: String
-    private let unitsDirectory: String
-    private var table = UnitTable(units: [])
-    private var unitsDirectoryWrite: Date?
-    /// Output file → unit write time, for the units now registered.
-    private var registered: [String: Date] = [:]
     /// Source file (canonical path) → newest write of a unit that answers for it.
     private var newestUnitWrite: [String: Date] = [:]
 
     /// - Parameter storePath: Path to the `DataStore` directory inside DerivedData.
     init(storePath: String, reader: UnitReader) throws {
-        // indexstore-db keeps one database per process under this path
-        // (`v13/p<pid>-…`), so it is rebuilt at every server start.
-        let storeKey = storePath
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: " ", with: "_")
-        let suffix = String(storeKey.suffix(60))
-        let databasePath = (NSTemporaryDirectory() as NSString)
-            .appendingPathComponent("xcindex-db-\(suffix)")
-
-        let library = try loadIndexStoreLibrary()
-
-        self.db = try IndexStoreDB(
-            storePath: storePath,
-            databasePath: databasePath,
-            library: library,
-            useExplicitOutputUnits: true,
-            waitUntilDoneInitializing: true,
-            listenToUnitEvents: false
-        )
-        self.reader = reader
+        self.stores = try [IndexStoreSource(path: storePath, reader: reader)]
         self.storePath = storePath
-        self.unitsDirectory = (storePath as NSString).appendingPathComponent("v5/units")
         try refresh()
     }
 
-    // MARK: - occurrences(ofUSR:roles:) primitive
+    // MARK: - Primitives over every store
 
-    /// Returns raw IndexStoreDB occurrences. Callers filter out system
-    /// occurrences, deduplicate, and map to `OccurrenceResult`.
+    /// Returns raw IndexStoreDB occurrences from every store. Callers filter
+    /// out system occurrences, deduplicate, and map to `OccurrenceResult`.
     func occurrences(ofUSR usr: String, roles: SymbolRole) -> [SymbolOccurrence] {
-        db.occurrences(ofUSR: usr, roles: roles)
+        stores.flatMap { $0.db.occurrences(ofUSR: usr, roles: roles) }
+    }
+
+    private func occurrences(relatedToUSR usr: String, roles: SymbolRole) -> [SymbolOccurrence] {
+        stores.flatMap { $0.db.occurrences(relatedToUSR: usr, roles: roles) }
+    }
+
+    private func canonicalOccurrences(ofName name: String) -> [SymbolOccurrence] {
+        stores.flatMap { $0.db.canonicalOccurrences(ofName: name) }
+    }
+
+    /// Symbols occurring in a file, each once, across stores.
+    private func symbols(inFilePath path: String) -> [Symbol] {
+        var seen = Set<String>()
+        return stores.flatMap { $0.db.symbols(inFilePath: path) }.filter { seen.insert($0.usr).inserted }
     }
 
     // MARK: - findRefs
@@ -71,28 +64,7 @@ final class IndexQuerier {
     /// substring scan is a fallback for operators or partial names, where
     /// `canonicalOccurrences(ofName:)` returns nothing.
     func findRefs(symbolName: String) -> [OccurrenceResult] {
-        var usrs = Set<String>()
-
-        let canonical = db.canonicalOccurrences(ofName: symbolName)
-        for occ in canonical {
-            usrs.insert(occ.symbol.usr)
-        }
-
-        if usrs.isEmpty {
-            db.forEachCanonicalSymbolOccurrence(
-                containing: symbolName,
-                anchorStart: false,
-                anchorEnd: false,
-                subsequence: false,
-                ignoreCase: false
-            ) { occ in
-                if occ.symbol.name == symbolName {
-                    usrs.insert(occ.symbol.usr)
-                }
-                return true // IndexStoreDB iterates while the closure returns true
-            }
-        }
-
+        let usrs = usrs(named: symbolName)
         var seen = Set<String>()
         var results: [OccurrenceResult] = []
 
@@ -127,6 +99,27 @@ final class IndexQuerier {
         }
     }
 
+    /// USRs of the symbols named exactly `symbolName`, from every store.
+    private func usrs(named symbolName: String) -> Set<String> {
+        var usrs = Set(canonicalOccurrences(ofName: symbolName).map(\.symbol.usr))
+        guard usrs.isEmpty else { return usrs }
+        for store in stores {
+            store.db.forEachCanonicalSymbolOccurrence(
+                containing: symbolName,
+                anchorStart: false,
+                anchorEnd: false,
+                subsequence: false,
+                ignoreCase: false
+            ) { occ in
+                if occ.symbol.name == symbolName {
+                    usrs.insert(occ.symbol.usr)
+                }
+                return true // IndexStoreDB iterates while the closure returns true
+            }
+        }
+        return usrs
+    }
+
     // MARK: - findSymbol
 
     /// Candidate symbols matching `symbolName` with kind, language, and
@@ -135,7 +128,7 @@ final class IndexQuerier {
         var seen = Set<String>()
         var results: [SymbolResult] = []
 
-        let canonical = db.canonicalOccurrences(ofName: symbolName)
+        let canonical = canonicalOccurrences(ofName: symbolName)
         for occ in canonical {
             guard seen.insert(occ.symbol.usr).inserted, !occ.location.isSystem else { continue }
             results.append(SymbolResult(
@@ -186,7 +179,7 @@ final class IndexQuerier {
     /// Symbols overriding the method/property `usr`, via the `overrideOf`
     /// relation.
     func findOverrides(usr: String) -> [OccurrenceResult] {
-        let related = db.occurrences(relatedToUSR: usr, roles: [.overrideOf])
+        let related = occurrences(relatedToUSR: usr, roles: [.overrideOf])
         var seen = Set<String>()
         var results: [OccurrenceResult] = []
 
@@ -223,14 +216,14 @@ final class IndexQuerier {
     /// `.childOf` children), find each requirement's `.overrideOf` witnesses,
     /// then walk each witness's `.childOf` relation up to its enclosing type.
     func findConformances(usr: String) -> [OccurrenceResult] {
-        let requirements = db.occurrences(relatedToUSR: usr, roles: [.childOf])
+        let requirements = occurrences(relatedToUSR: usr, roles: [.childOf])
         let requirementUSRs = Set(requirements.map(\.symbol.usr))
 
         var seenTypeUSRs = Set<String>()
         var results: [OccurrenceResult] = []
 
         for reqUSR in requirementUSRs {
-            let witnesses = db.occurrences(relatedToUSR: reqUSR, roles: [.overrideOf])
+            let witnesses = occurrences(relatedToUSR: reqUSR, roles: [.overrideOf])
             for witness in witnesses {
                 for relation in witness.relations where relation.roles.contains(.childOf) {
                     let typeUSR = relation.symbol.usr
@@ -269,7 +262,7 @@ final class IndexQuerier {
     ///
     /// This is the token-saving query: Claude reads only these files, not the whole repo.
     func blastRadius(filePath: String) -> BlastRadiusResult {
-        let definedSymbols = db.symbols(inFilePath: filePath)
+        let definedSymbols = symbols(inFilePath: filePath)
 
         // Direct dependents: reference sites of those symbols outside `filePath`.
         var directCallerFiles = Set<String>()
@@ -288,7 +281,7 @@ final class IndexQuerier {
         // dependents' symbols. Deliberately not closed transitively.
         var transitiveFiles = Set<String>()
         for callerFile in directCallerFiles {
-            let callerSymbols = db.symbols(inFilePath: callerFile)
+            let callerSymbols = symbols(inFilePath: callerFile)
             for sym in callerSymbols {
                 let refs = occurrences(ofUSR: sym.usr, roles: [.reference, .call])
                 for ref in refs {
@@ -349,60 +342,33 @@ extension IndexQuerier {
         return try IndexQuerier(storePath: storePath, reader: reader)
     }
 
-    /// Bring the registered units in line with the store and the sources:
-    /// re-read the store's units when its unit directory changed, choose the
-    /// units that answer, and register, drop, or re-import the difference.
+    /// Also read the store at `path` (a local package's own). Takes effect at
+    /// the next `refresh()`.
+    func addStore(path: String, reader: UnitReader) throws {
+        guard !stores.contains(where: { Self.canonical($0.path) == Self.canonical(path) }) else { return }
+        try stores.append(IndexStoreSource(path: path, reader: reader))
+    }
+
+    /// Bring the registered units in line with the stores and the sources:
+    /// re-read a store's units when its unit directory changed, choose the
+    /// units that answer across all stores, and register, drop, or re-import
+    /// the difference in each.
     func refresh() throws {
-        let directoryWrite = (try? FileManager.default
-            .attributesOfItem(atPath: unitsDirectory))?[.modificationDate] as? Date
-        if table.units.isEmpty {
-            // First read, at open: a store that cannot be read is an error.
-            table = try reader.read()
-            unitsDirectoryWrite = directoryWrite
-        } else if directoryWrite != unitsDirectoryWrite {
-            // Mid-session, a read can meet a unit Xcode is still writing. Keep
-            // the units already registered and try again at the next query.
-            do {
-                table = try reader.read()
-                unitsDirectoryWrite = directoryWrite
-            } catch {
-                FileHandle.standardError.write(Data(
-                    "xcindex: re-reading the store's units failed (\(error)); answering from the previous units\n".utf8
-                ))
-            }
+        for (index, store) in stores.enumerated() {
+            try store.reload(required: index == 0)
         }
-
-        let written = Dictionary(
-            table.units.map { ($0.outputFile, $0.modified) },
-            uniquingKeysWith: { max($0, $1) }
-        )
-        var selected: [String: Date] = [:]
-        for output in table.selectedOutputFiles(sourceModified: UnitTable.fileModified) {
-            selected[output] = written[output]
+        let selections = UnitTable.selected(across: stores.map(\.table), sourceModified: UnitTable.fileModified)
+        for (store, outputs) in zip(stores, selections) {
+            store.register(outputs)
         }
-
-        let dropped = registered.keys.filter { selected[$0] == nil }
-        let added = selected.keys.filter { registered[$0] == nil }
-        let rewritten = selected.keys.filter { output in
-            guard let before = registered[output] else { return false }
-            return selected[output] != before
-        }
-        if !dropped.isEmpty {
-            db.removeUnitOutFilePaths(dropped, waitForProcessing: true)
-        }
-        if !added.isEmpty {
-            db.addUnitOutFilePaths(added, waitForProcessing: true)
-        }
-        if !rewritten.isEmpty {
-            db.processUnitsForOutputPathsAndWait(rewritten)
-        }
-        registered = selected
 
         var newest: [String: Date] = [:]
-        for unit in table.units where !unit.mainFile.isEmpty && selected[unit.outputFile] != nil {
-            let key = Self.canonical(unit.mainFile)
-            if newest[key].map({ unit.modified > $0 }) ?? true {
-                newest[key] = unit.modified
+        for store in stores {
+            for unit in store.table.units where !unit.mainFile.isEmpty && store.registered[unit.outputFile] != nil {
+                let key = Self.canonical(unit.mainFile)
+                if newest[key].map({ unit.modified > $0 }) ?? true {
+                    newest[key] = unit.modified
+                }
             }
         }
         newestUnitWrite = newest
@@ -438,6 +404,85 @@ extension IndexQuerier {
     /// Index paths may be real (`/private/var/...`) where callers pass links.
     static func canonical(_ path: String) -> String {
         (path as NSString).resolvingSymlinksInPath
+    }
+}
+
+// MARK: - One store
+
+/// One index store the querier reads, with its own IndexStoreDB database
+/// (opened with explicit output units) and the units registered in it.
+final class IndexStoreSource {
+    let path: String
+    let db: IndexStoreDB
+    private let reader: UnitReader
+    private let unitsDirectory: String
+    private(set) var table = UnitTable(units: [])
+    private var unitsDirectoryWrite: Date?
+    /// Output file → unit write time, for the units now registered.
+    private(set) var registered: [String: Date] = [:]
+
+    init(path: String, reader: UnitReader) throws {
+        // indexstore-db keeps one database per process under this path
+        // (`v13/p<pid>-…`), so it is rebuilt at every server start.
+        let storeKey = path
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: " ", with: "_")
+        let databasePath = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("xcindex-db-\(String(storeKey.suffix(60)))")
+        self.db = try IndexStoreDB(
+            storePath: path,
+            databasePath: databasePath,
+            library: loadIndexStoreLibrary(),
+            useExplicitOutputUnits: true,
+            waitUntilDoneInitializing: true,
+            listenToUnitEvents: false
+        )
+        self.path = path
+        self.reader = reader
+        self.unitsDirectory = (path as NSString).appendingPathComponent("v5/units")
+    }
+
+    /// Re-read the units when the unit directory changed. The first read must
+    /// succeed when `required`; later reads can meet a unit Xcode is still
+    /// writing, so a failure keeps the previous units and retries next time.
+    func reload(required: Bool) throws {
+        let directoryWrite = (try? FileManager.default
+            .attributesOfItem(atPath: unitsDirectory))?[.modificationDate] as? Date
+        guard table.units.isEmpty || directoryWrite != unitsDirectoryWrite else { return }
+        do {
+            table = try reader.read()
+            unitsDirectoryWrite = directoryWrite
+        } catch where !(required && table.units.isEmpty) {
+            FileHandle.standardError.write(Data(
+                "xcindex: re-reading the units of \(path) failed (\(error)); answering from the previous units\n".utf8
+            ))
+        }
+    }
+
+    /// Register `outputs` as the units that answer: add the new ones, drop the
+    /// ones no longer chosen, re-import the ones rewritten since.
+    func register(_ outputs: [String]) {
+        let written = Dictionary(table.units.map { ($0.outputFile, $0.modified) }, uniquingKeysWith: { max($0, $1) })
+        var selected: [String: Date] = [:]
+        for output in outputs {
+            selected[output] = written[output]
+        }
+        let dropped = registered.keys.filter { selected[$0] == nil }
+        let added = selected.keys.filter { registered[$0] == nil }
+        let rewritten = selected.keys.filter { output in
+            guard let before = registered[output] else { return false }
+            return selected[output] != before
+        }
+        if !dropped.isEmpty {
+            db.removeUnitOutFilePaths(dropped, waitForProcessing: true)
+        }
+        if !added.isEmpty {
+            db.addUnitOutFilePaths(added, waitForProcessing: true)
+        }
+        if !rewritten.isEmpty {
+            db.processUnitsForOutputPathsAndWait(rewritten)
+        }
+        registered = selected
     }
 }
 

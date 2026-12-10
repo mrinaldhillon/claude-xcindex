@@ -72,6 +72,8 @@ struct StatusResult: Codable {
     var projectRoot: String?
     /// Swift files under the project root with no index unit, relative to it.
     var uncoveredFiles: [String] = []
+    /// Local packages' own stores read beside `indexStorePath`.
+    var additionalStores: [String] = []
 }
 
 struct BlastRadiusResult: Codable {

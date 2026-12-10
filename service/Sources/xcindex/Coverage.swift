@@ -124,4 +124,73 @@ enum Coverage {
         let prefix = root.hasSuffix("/") ? root : root + "/"
         return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
     }
+
+    // MARK: - Local packages' own stores
+
+    /// Folders under `.build` never searched for a store: dependency sources
+    /// and build artifacts, which hold no store of the package's own.
+    static let storeSearchPruned: Set<String> = ["checkouts", "repositories", "artifacts", "registry", "plugins"]
+
+    /// The index stores local packages under `root` keep of their own:
+    /// sourcekit-lsp's background index (`.build/index-build/...`) and
+    /// `swift build`'s. A local package's test targets are indexed there and
+    /// not in Xcode's store. Each store once, by real path, sorted.
+    static func packageStores(under root: String) -> [String] {
+        let fm = FileManager.default
+        var stores: [String: String] = [:]
+        for package in packageDirectories(under: root) {
+            var pending = [((package as NSString).appendingPathComponent(".build"), 0)]
+            while let (directory, depth) = pending.popLast() {
+                if fm.fileExists(atPath: (directory as NSString).appendingPathComponent("v5/units")) {
+                    stores[IndexQuerier.canonical(directory)] = directory
+                    continue
+                }
+                guard depth < 6, let entries = try? fm.contentsOfDirectory(atPath: directory) else { continue }
+                for entry in entries where !entry.hasPrefix(".") && !storeSearchPruned.contains(entry) {
+                    let path = (directory as NSString).appendingPathComponent(entry)
+                    var isDirectory: ObjCBool = false
+                    if fm.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
+                        pending.append((path, depth + 1))
+                    }
+                }
+            }
+        }
+        return stores.values.sorted()
+    }
+
+    /// Folders under `root` holding a `Package.swift`: from git when `root`
+    /// is in a checkout, else a pruned walk.
+    static func packageDirectories(under root: String) -> [String] {
+        let manifests: [String] = if runCommand("/usr/bin/git", args: ["-C", root, "rev-parse", "--is-inside-work-tree"])?
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "true",
+            let out = runCommand("/usr/bin/git", args: [
+                "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                "--", "Package.swift", "**/Package.swift"
+            ]) {
+            out.split(separator: "\0").map { (root as NSString).appendingPathComponent(String($0)) }
+        } else {
+            walkFiles(named: "Package.swift", under: root)
+        }
+        return Set(manifests.map { ($0 as NSString).deletingLastPathComponent }).sorted()
+    }
+
+    private static func walkFiles(named name: String, under root: String) -> [String] {
+        var found: [String] = []
+        var pending = [root]
+        let fm = FileManager.default
+        while let directory = pending.popLast() {
+            guard let entries = try? fm.contentsOfDirectory(atPath: directory) else { continue }
+            for entry in entries where !entry.hasPrefix(".") && !pruned.contains(entry) {
+                let path = (directory as NSString).appendingPathComponent(entry)
+                var isDirectory: ObjCBool = false
+                guard fm.fileExists(atPath: path, isDirectory: &isDirectory) else { continue }
+                if isDirectory.boolValue {
+                    pending.append(path)
+                } else if entry == name {
+                    found.append(path)
+                }
+            }
+        }
+        return found
+    }
 }
