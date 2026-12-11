@@ -1,6 +1,6 @@
 {
   "name": "xcindex",
-  "version": "2.2.5",
+  "version": "2.2.6",
   "description": "Query Xcode's pre-built symbol index from Claude Code. Surgical, semantic Swift/ObjC symbol lookups — find references, definitions, overrides, conformances, and blast radius without reading full files.",
   "author": {
     "name": "Andrew Althage",
