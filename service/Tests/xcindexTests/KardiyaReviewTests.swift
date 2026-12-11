@@ -89,6 +89,19 @@ struct KardiyaReviewTests {
         #expect(text.contains("unknown"))
     }
 
+    @Test("blast_radius on a path with no file says so, and never 'safe'")
+    func blastRadiusMissingFile() async throws {
+        // A mistyped path, or a file about to be created.
+        let (package, built) = try Self.build()
+        defer { try? FileManager.default.removeItem(at: package); built.cleanup() }
+        let path = package.appendingPathComponent("Sources/CanaryApp/NotThere.swift").path
+        let text = await Self.call("blast_radius", [
+            "filePath": .string(path), "indexStorePath": .string(built.storePath)
+        ])
+        #expect(text.hasPrefix("'NotThere.swift' does not exist"))
+        #expect(!text.contains("safe to edit in isolation"))
+    }
+
     @Test("status explains a file with no unit as outside every target or not indexed yet")
     func statusWording() async throws {
         let (package, built) = try Self.build()

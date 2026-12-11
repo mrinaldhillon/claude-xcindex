@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- `blast_radius` on a path with no file behind it (a mistyped path, or a file
+  about to be created) no longer answers "safe to edit in isolation". It says
+  the file does not exist at that path and its dependents cannot be judged.
+  Found by ios-kit's acceptance run of 2.2.4 (mrinaldhillon/ios-kit#53).
+
+## [2.2.4] - 2026-12-10
+
+
 From the v2.2.3 review on mrinaldhillon/ios-kit#53, the findings that change
 what sessions read.
 

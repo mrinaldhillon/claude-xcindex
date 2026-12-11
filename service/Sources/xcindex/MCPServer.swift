@@ -569,9 +569,16 @@ extension Dispatcher {
     /// Format the blast-radius result into output lines (without the
     /// freshness note, which the caller appends). "Safe to edit in
     /// isolation" is said only for a file the index has read as it is now:
-    /// for a file with no unit, or one changed after its unit, the
-    /// dependents are unknown, and that is said first, in place of a result.
+    /// for a path with no file, a file with no unit, or one changed after its
+    /// unit, the dependents are unknown, and that is said first, in place of
+    /// a result.
     private static func blastRadiusLines(_ br: BlastRadiusResult, fileName: String, state: String?) -> [String] {
+        if state == "missing" {
+            return [
+                "'\(fileName)' does not exist at that path: no dependents can be judged. Check the path; "
+                    + "for a file about to be created, its dependents are unknown, not absent."
+            ]
+        }
         if state == "noUnit" {
             return [
                 "'\(fileName)' has no index unit yet (new, or outside every built target): its dependents "
