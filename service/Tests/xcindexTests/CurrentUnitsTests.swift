@@ -64,7 +64,7 @@ struct CurrentUnitsTests {
         let package = try FixtureBuilder.copyCanaryPackage()
         defer { try? FileManager.default.removeItem(at: package) }
         let sources = package.appendingPathComponent("Sources/CanaryApp")
-        let scratch = URL(fileURLWithPath: NSTemporaryDirectory())
+        let scratch = FixtureBuilder.temporaryRoot
             .appendingPathComponent("xcindex-live-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: scratch) }
         let built = try FixtureBuilder.buildSPMIndex(packagePath: package, sourceDir: sources, reuseScratch: scratch)

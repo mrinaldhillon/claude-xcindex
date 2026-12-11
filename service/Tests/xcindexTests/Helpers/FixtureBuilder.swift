@@ -50,13 +50,30 @@ enum FixtureBuilder {
         )
     }
 
+    /// Where tests put scratch folders: `XCINDEX_TEST_TMP` when set (the test
+    /// runner, scripts/swift-test.sh, points it at a folder it removes after the
+    /// run), else the per-user temporary folder. External fixtures' build caches
+    /// stay in the latter, to be reused across runs.
+    static var temporaryRoot: URL {
+        URL(fileURLWithPath: ProcessInfo.processInfo.environment["XCINDEX_TEST_TMP"]
+            .flatMap { $0.isEmpty ? nil : $0 } ?? NSTemporaryDirectory())
+    }
+
     /// A private copy of the canary package in a temporary directory, for
     /// tests that edit and rebuild sources. Building the committed fixture
     /// in place would change it under the suites that share it.
+    ///
+    /// Build output (`.build`, `.swiftpm`) is not copied: sourcekit-lsp, started
+    /// on the committed fixture by other suites, indexes into its `.build`
+    /// while tests run in parallel, and copying a file it is writing fails.
     static func copyCanaryPackage() throws -> URL {
-        let copy = URL(fileURLWithPath: NSTemporaryDirectory())
+        let fm = FileManager.default
+        let copy = temporaryRoot
             .appendingPathComponent("xcindex-canary-\(UUID().uuidString)")
-        try FileManager.default.copyItem(at: canaryAppDir, to: copy)
+        try fm.createDirectory(at: copy, withIntermediateDirectories: true)
+        for entry in try fm.contentsOfDirectory(atPath: canaryAppDir.path) where ![".build", ".swiftpm"].contains(entry) {
+            try fm.copyItem(at: canaryAppDir.appendingPathComponent(entry), to: copy.appendingPathComponent(entry))
+        }
         return copy
     }
 
@@ -115,7 +132,7 @@ enum FixtureBuilder {
             )
             scratch = reuseScratch
         } else {
-            scratch = URL(fileURLWithPath: NSTemporaryDirectory())
+            scratch = temporaryRoot
                 .appendingPathComponent("xcindex-fixture-\(UUID().uuidString)")
             try FileManager.default.createDirectory(
                 at: scratch, withIntermediateDirectories: true

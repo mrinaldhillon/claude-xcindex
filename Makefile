@@ -22,11 +22,11 @@ build: ## Release build of the xcindex binary
 build-debug: ## Debug build of the xcindex binary
 	./scripts/build.sh --debug
 
-test: ## Run the Swift test suite
-	cd service && swift test --parallel
+test: ## Run the Swift test suite (scratch and databases removed after)
+	./scripts/swift-test.sh --parallel
 
-test_ci: ## Run the Swift test suite as CI does (skips external fixtures)
-	cd service && XCINDEX_ALLOW_FIXTURE_SKIP=1 swift test --parallel
+test_ci: ## Run the Swift test suite without the external fixtures
+	XCINDEX_ALLOW_FIXTURE_SKIP=1 ./scripts/swift-test.sh --parallel
 
 lint: ## Check formatting with SwiftFormat (no changes)
 	swiftlint . --config .swiftlint.yml && swiftformat --lint .

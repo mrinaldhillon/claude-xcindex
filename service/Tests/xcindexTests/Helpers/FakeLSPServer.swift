@@ -34,7 +34,7 @@ final class FakeLSPServer {
     private let tempDir: URL
 
     init(mode: Mode) throws {
-        let base = (NSTemporaryDirectory() as NSString).appendingPathComponent(
+        let base = (FixtureBuilder.temporaryRoot.path as NSString).appendingPathComponent(
             "xcindex-fake-lsp-\(UUID().uuidString)"
         )
         let dir = URL(fileURLWithPath: base)
