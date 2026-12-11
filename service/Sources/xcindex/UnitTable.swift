@@ -13,6 +13,67 @@ struct UnitInfo: Equatable {
     let isSystem: Bool
     /// When the unit file was written.
     let modified: Date
+    /// The target it was compiled for, without OS versions
+    /// (`arm64-apple-ios-simulator`); empty when the unit records none.
+    var platform = ""
+
+    /// `target` without the OS version: `arm64-apple-ios27.3-simulator` is
+    /// `arm64-apple-ios-simulator`, so a raised deployment target is the same
+    /// platform.
+    static func platform(ofTarget target: String) -> String {
+        var parts = target.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 3 else { return target }
+        while let last = parts[2].last, last.isNumber || last == "." {
+            parts[2].removeLast()
+        }
+        return parts.joined(separator: "-")
+    }
+}
+
+/// What a platform condition in a source file tests.
+enum PlatformCondition: Hashable {
+    /// `os(…)`, and `canImport(…)`, whose modules differ by system.
+    case system
+    /// `targetEnvironment(…)`: simulator, Mac Catalyst or a device.
+    case environment
+    /// `arch(…)`.
+    case architecture
+}
+
+/// A unit's target as the parts a platform condition can test.
+struct TargetPlatform: Hashable {
+    let architecture: String
+    let system: String
+    let environment: String
+
+    /// From a platform as `UnitInfo.platform` holds it
+    /// (`arm64-apple-ios-simulator`). The `arm64e` variants are `arm64`, as
+    /// `#if arch(arm64)` is true on them; `macosx` is `macos`.
+    init(_ platform: String) {
+        let parts = platform.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+        let arch = parts.first ?? ""
+        architecture = arch.hasPrefix("arm64") && !arch.hasPrefix("arm64_32") ? "arm64" : arch
+        let system = parts.count > 2 ? parts[2] : ""
+        self.system = system == "macosx" ? "macos" : system
+        environment = parts.count > 3 ? parts[3] : ""
+    }
+
+    /// Whether code a file compiles under `conditions` can differ between
+    /// this platform and `other`.
+    func differs(from other: TargetPlatform, on conditions: Set<PlatformCondition>) -> Bool {
+        (conditions.contains(.system) && system != other.system)
+            || (conditions.contains(.environment) && (system != other.system || environment != other.environment))
+            || (conditions.contains(.architecture) && architecture != other.architecture)
+    }
+
+    /// Whether some platform in `dropped` compiles code, under `conditions`,
+    /// that no platform in `current` does.
+    static func missing(dropped: Set<String>, current: Set<String>, conditions: Set<PlatformCondition>) -> Bool {
+        let answering = current.map(TargetPlatform.init)
+        return dropped.filter { !$0.isEmpty }.map(TargetPlatform.init).contains { gone in
+            answering.allSatisfy { gone.differs(from: $0, on: conditions) }
+        }
+    }
 }
 
 /// Where a source file stands against the index.
@@ -20,7 +81,9 @@ enum FileState: Equatable {
     /// Its newest answering unit was written after the file last changed.
     case current
     /// The file changed after its newest answering unit was written: answers
-    /// may show its old lines until Xcode re-indexes it.
+    /// may show its old lines until it is re-indexed (by Xcode, or for a file
+    /// only in a package's own store, by the package's build or language
+    /// server).
     case stale
     /// No unit answers for it: the index holds nothing from this file.
     case noUnit
@@ -70,7 +133,8 @@ final class UnitReader: Sendable {
                 mainFile: Self.absolute(main, relativeTo: unit.workingDirectory.string),
                 moduleName: unit.moduleName.string,
                 isSystem: unit.isSystemUnit,
-                modified: unit.modificationDate
+                modified: unit.modificationDate,
+                platform: UnitInfo.platform(ofTarget: unit.target.string)
             ))
             return .continue
         }
@@ -117,18 +181,12 @@ extension UnitTable {
     /// files, in the order of `tables`.
     static func selected(across tables: [UnitTable], sourceModified: (String) -> Date?) -> [[String]] {
         var selected = Array(repeating: [String](), count: tables.count)
-        var groups: [String: [(store: Int, unit: UnitInfo)]] = [:]
         for (store, table) in tables.enumerated() {
-            for unit in table.units {
-                if unit.mainFile.isEmpty {
-                    selected[store].append(unit.outputFile)
-                } else {
-                    let main = (unit.mainFile as NSString).resolvingSymlinksInPath
-                    groups["\(main)\u{0}\(unit.moduleName)", default: []].append((store, unit))
-                }
+            for unit in table.units where unit.mainFile.isEmpty {
+                selected[store].append(unit.outputFile)
             }
         }
-        for group in groups.values {
+        for group in grouped(tables).values {
             guard let modified = sourceModified(group[0].unit.mainFile) else { continue }
             let current = group.filter { $0.unit.modified >= modified }
             if current.isEmpty, let newest = group.max(by: { $0.unit.modified < $1.unit.modified }) {
@@ -140,6 +198,48 @@ extension UnitTable {
             }
         }
         return selected.map { $0.sorted() }
+    }
+
+    /// Main files whose code for some platform no answering unit holds: the
+    /// file has a unit at least as new as itself, and an older one, dropped,
+    /// built for a platform none of the current ones was. Code under `#if`
+    /// for that platform (`#if os(macOS)` in a package indexed first for the
+    /// Mac, then for the iPhone) is missing from answers until that
+    /// platform's index is rebuilt. A file with no current unit is stale,
+    /// and named so, instead.
+    ///
+    /// Returns, per such main file, the platforms of its answering units and
+    /// of its dropped ones; whether code differs between them depends on the
+    /// file's conditions (`TargetPlatform.missing`).
+    static func otherPlatformGaps(
+        across tables: [UnitTable], sourceModified: (String) -> Date?
+    ) -> [String: (current: Set<String>, dropped: Set<String>)] {
+        var gaps: [String: (current: Set<String>, dropped: Set<String>)] = [:]
+        for group in grouped(tables).values {
+            guard let modified = sourceModified(group[0].unit.mainFile) else { continue }
+            let current = group.filter { $0.unit.modified >= modified }
+            guard !current.isEmpty else { continue }
+            let answering = Set(current.map(\.unit.platform))
+            let dropped = Set(group.filter { $0.unit.modified < modified }.map(\.unit.platform))
+                .subtracting(answering).subtracting([""])
+            guard !dropped.isEmpty else { continue }
+            let main = group[0].unit.mainFile
+            let previous = gaps[main] ?? (current: [], dropped: [])
+            gaps[main] = (previous.current.union(answering), previous.dropped.union(dropped))
+        }
+        return gaps
+    }
+
+    /// The units with a main file, per (real main file, module), across stores.
+    private static func grouped(_ tables: [UnitTable]) -> [String: [(store: Int, unit: UnitInfo)]] {
+        var groups: [String: [(store: Int, unit: UnitInfo)]] = [:]
+        for (store, table) in tables.enumerated() {
+            for unit in table.units where !unit.mainFile.isEmpty {
+                let main = (unit.mainFile as NSString).resolvingSymlinksInPath
+                groups["\(main)\u{0}\(unit.moduleName)", default: []].append((store, unit))
+            }
+        }
+        return groups
     }
 
     /// The source file's modification date, or nil when it does not exist.

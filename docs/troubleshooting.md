@@ -33,11 +33,16 @@ will exist and `xcindex` can read it.
 ## "N Swift file(s) newer than the index."
 
 Expected if you've been editing. Xcode re-indexes changed files on its own
-while the project is open, or on a build. Until then, answers name the
-files that changed after the index last read them, and `status` lists them.
+while the project is open, or on a build in Xcode or with `xcodebuild`. A
+file only a local package's own index holds (its tests, when the app's
+scheme does not build them) is re-indexed by `swift build --build-tests` in
+the package, or by a language server started after the change. Until then,
+answers name the files that changed after the index last read them, and
+`status` lists them, marking the package's own.
 
-**Fix:** keep the project open in Xcode, or build. The rest of the index
-stays authoritative meanwhile.
+**Fix:** keep the project open in Xcode, or build; for a package's files,
+run `swift build --build-tests` in it. The rest of the index stays
+authoritative meanwhile.
 
 ## Tools don't appear in Claude Code
 

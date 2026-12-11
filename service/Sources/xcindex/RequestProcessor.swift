@@ -11,6 +11,9 @@ import LanguageServerProtocol
 actor RequestProcessor {
     private var querierCache: [String: IndexQuerier] = [:]
     private var lspClientCache: [String: LSPClient] = [:]
+    /// The session's folder, from the launch-time warm-up: named in the error
+    /// when a call passes no project, never used in its place.
+    private var sessionDirectory: String?
 
     /// Test hook: when non-nil, `lspClient(for:)` launches this binary
     /// instead of the auto-discovered sourcekit-lsp. Avoids relying on
@@ -136,7 +139,7 @@ actor RequestProcessor {
             let querier = try await makeQuerier(request)
             let radius = querier.blastRadius(filePath: filePath)
             var response = Response(blastRadius: radius)
-            response.staleFiles = querier.staleFiles(among: [filePath] + radius.affectedFiles)
+            Self.markStale(&response, querier: querier, among: [filePath] + radius.affectedFiles)
             response.askedFileState = "\(querier.fileState(filePath))"
             if let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath) {
                 response.uncoveredFiles = querier.uncoveredSources(under: root).map { Coverage.relative($0, to: root) }
@@ -154,12 +157,18 @@ actor RequestProcessor {
         do {
             let storePath = try DerivedDataLocator.indexStorePath(
                 projectPath: request.projectPath,
-                indexStorePath: request.indexStorePath
+                indexStorePath: request.indexStorePath,
+                sessionDirectory: sessionDirectory
             )
             let querier = try await querierForStore(storePath, projectPath: request.projectPath)
             var status = querier.status(storePath: storePath)
             status.additionalStores = querier.stores.dropFirst().map(\.path)
-            if let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: storePath) {
+            status.staleRebuiltByPackage = status.staleFiles.filter(querier.rebuiltByPackageOnly)
+            let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: storePath)
+            status.otherPlatformFiles = querier.otherPlatformFiles(under: root).map { path in
+                root.map { Coverage.relative(path, to: $0) } ?? path
+            }
+            if let root {
                 status.projectRoot = root
                 status.uncoveredFiles = querier.uncoveredSources(under: root).map { Coverage.relative($0, to: root) }
             }
@@ -177,23 +186,41 @@ actor RequestProcessor {
     /// the index last read them.
     private static func naming(stale querier: IndexQuerier, _ response: Response) -> Response {
         var named = response
-        named.staleFiles = querier.staleFiles(among: (response.occurrences ?? []).map(\.path))
+        markStale(&named, querier: querier, among: (response.occurrences ?? []).map(\.path))
         return named
     }
 
-    /// `response` with the files the index has no unit for that mention
-    /// `name`, when a project root is known.
+    /// Set the stale files among `paths`, and which of them only a package's
+    /// own build re-indexes.
+    private static func markStale(_ response: inout Response, querier: IndexQuerier, among paths: [String]) {
+        let stale = querier.staleFiles(among: paths)
+        response.staleFiles = stale
+        response.staleRebuiltByPackage = stale.filter(querier.rebuiltByPackageOnly)
+    }
+
+    /// `response` with the files that mention `name` where its uses may be
+    /// missing from the answer: files whose code for another platform the
+    /// index has not read since they changed, and, when a project root is
+    /// known, files the index has no unit for.
     private static func covering(
         _ response: Response, querier: IndexQuerier, request: Request, name: String?
     ) -> Response {
-        guard let name, case let base = RenamePlanner.baseName(of: name), !base.isEmpty,
-              let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath)
-        else { return response }
-        let mentioning = Coverage.files(querier.uncoveredSources(under: root), mentioning: base)
-        guard !mentioning.isEmpty else { return response }
+        guard let name, case let base = RenamePlanner.baseName(of: name), !base.isEmpty else { return response }
+        let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath)
+        let shown: (String) -> String = { path in root.map { Coverage.relative(path, to: $0) } ?? path }
         var covered = response
-        covered.uncoveredFiles = mentioning.map { Coverage.relative($0, to: root) }
-        covered.uncoveredName = base
+        let otherPlatform = Coverage.files(querier.otherPlatformFiles(under: root), mentioning: base)
+        if !otherPlatform.isEmpty {
+            covered.otherPlatformFiles = otherPlatform.map(shown)
+            covered.uncoveredName = base
+        }
+        if let root {
+            let mentioning = Coverage.files(querier.uncoveredSources(under: root), mentioning: base)
+            if !mentioning.isEmpty {
+                covered.uncoveredFiles = mentioning.map(shown)
+                covered.uncoveredName = base
+            }
+        }
         return covered
     }
 
@@ -227,10 +254,11 @@ actor RequestProcessor {
             var response = Self.covering(
                 Response(renamePlan: reconciled), querier: querier, request: request, name: reconciled.oldName
             )
-            if response.uncoveredFiles != nil {
+            if response.uncoveredFiles != nil || response.otherPlatformFiles != nil {
                 response.renamePlan = withWarnings(reconciled, appending: [.usesOutsideIndex])
             }
             response.staleFiles = staleInPlan
+            response.staleRebuiltByPackage = staleInPlan.filter(querier.rebuiltByPackageOnly)
             return response
         } catch {
             return Response(error: error.localizedDescription)
@@ -418,6 +446,7 @@ extension RequestProcessor {
     /// Returns false, silently, when there is no index to open.
     @discardableResult
     func warmUp(projectPath: String?, indexStorePath: String? = nil) async -> Bool {
+        sessionDirectory = projectPath
         do {
             let storePath = try DerivedDataLocator.indexStorePath(
                 projectPath: projectPath,
@@ -435,7 +464,8 @@ extension RequestProcessor {
     private func makeQuerier(_ request: Request) async throws -> IndexQuerier {
         let storePath = try DerivedDataLocator.indexStorePath(
             projectPath: request.projectPath,
-            indexStorePath: request.indexStorePath
+            indexStorePath: request.indexStorePath,
+            sessionDirectory: sessionDirectory
         )
         return try await querierForStore(storePath, projectPath: request.projectPath)
     }

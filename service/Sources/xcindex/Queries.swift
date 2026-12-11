@@ -28,6 +28,13 @@ final class IndexQuerier {
     let storePath: String
     /// Source file (canonical path) → newest write of a unit that answers for it.
     private var newestUnitWrite: [String: Date] = [:]
+    /// Source files (canonical paths) with a unit in an Xcode store: Xcode
+    /// re-indexes them. The rest are re-indexed by their package's build.
+    private var xcodeIndexed: Set<String> = []
+    /// Source files (canonical paths) with a dropped unit for a platform no
+    /// answering unit is for, and the platforms of each
+    /// (`UnitTable.otherPlatformGaps`).
+    private var platformGaps: [String: (current: Set<String>, dropped: Set<String>)] = [:]
 
     /// - Parameter storePath: Path to the `DataStore` directory inside DerivedData.
     init(storePath: String, reader: UnitReader) throws {
@@ -399,6 +406,45 @@ extension IndexQuerier {
             }
         }
         newestUnitWrite = newest
+        xcodeIndexed = Set(stores.filter(\.isXcodeStore).flatMap { store in
+            store.table.units.filter { !$0.mainFile.isEmpty }.map { Self.canonical($0.mainFile) }
+        })
+        platformGaps = Dictionary(
+            UnitTable.otherPlatformGaps(across: stores.map(\.table), sourceModified: UnitTable.fileModified)
+                .map { (Self.canonical($0.key), $0.value) },
+            uniquingKeysWith: { lhs, rhs in (lhs.current.union(rhs.current), lhs.dropped.union(rhs.dropped)) }
+        )
+    }
+
+    /// Whether only a package's own build or language server re-indexes
+    /// `path`: no Xcode store holds a unit for it.
+    func rebuiltByPackageOnly(_ path: String) -> Bool {
+        !xcodeIndexed.contains(Self.canonical(path))
+    }
+
+    /// The files whose code for another platform, under a platform condition
+    /// (`#if os(…)` and the like), the index has not read since they changed.
+    /// With a project root, only the project's own sources: files Xcode
+    /// generates into DerivedData are not the project's code.
+    ///
+    /// A file is named only when a dropped platform differs from every
+    /// answering one in what its conditions test: a file branching on
+    /// `os(macOS)` loses nothing when its older simulator unit is dropped
+    /// beside a current device one, and one testing
+    /// `targetEnvironment(simulator)` does.
+    func otherPlatformFiles(under root: String?) -> [String] {
+        guard !platformGaps.isEmpty else { return [] }
+        let candidates = if let root {
+            Coverage.swiftSources(under: root).filter { platformGaps[Self.canonical($0)] != nil }
+        } else {
+            Array(platformGaps.keys)
+        }
+        return candidates.filter { path in
+            guard let gap = platformGaps[Self.canonical(path)] else { return false }
+            return TargetPlatform.missing(
+                dropped: gap.dropped, current: gap.current, conditions: Coverage.platformConditions(path)
+            )
+        }.sorted()
     }
 
     // MARK: - Staleness per file
@@ -447,6 +493,13 @@ final class IndexStoreSource {
     private var unitsDirectoryWrite: Date?
     /// Output file → unit write time, for the units now registered.
     private(set) var registered: [String: Date] = [:]
+
+    /// Xcode's store (`…/Index.noindex/DataStore`, written by the Xcode app
+    /// and by xcodebuild), as against a package's own (`swift build`'s, or
+    /// sourcekit-lsp's under `.build/index-build`).
+    var isXcodeStore: Bool {
+        (path as NSString).standardizingPath.hasSuffix("/Index.noindex/DataStore")
+    }
 
     init(path: String, reader: UnitReader) throws {
         self.db = try IndexStoreDB(

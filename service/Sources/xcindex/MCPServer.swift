@@ -334,7 +334,7 @@ enum Dispatcher {
             }
         } else {
             lines = referenceLines(capped, total: occurrences.count, name: name, symbols: resp.symbols ?? [])
-            for note in [staleNote(resp.staleFiles), uncoveredNote(resp)].compactMap({ $0 }) {
+            for note in [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].compactMap({ $0 }) {
                 lines.append("\n⚠️  \(note)")
             }
             if occurrences.count > capped.count {
@@ -444,7 +444,7 @@ enum Dispatcher {
         guard let occ = occurrences.first else {
             return .init(content: [text("No definition found for USR '\(usr)'.")])
         }
-        let noteSuffix = [staleNote(resp.staleFiles), uncoveredNote(resp)]
+        let noteSuffix = [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)]
             .compactMap { $0 }.map { "\n\n⚠️  \($0)" }.joined()
         return .init(content: [text("\(occ.symbolName) defined at:\n  \(occ.path):\(occ.line):\(occ.column)\(noteSuffix)")])
     }
@@ -475,7 +475,7 @@ enum Dispatcher {
         for occ in occurrences {
             lines.append("  \(occ.path):\(occ.line)  (\(occ.symbolName))")
         }
-        for note in [staleNote(resp.staleFiles), uncoveredNote(resp)].compactMap({ $0 }) {
+        for note in [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].compactMap({ $0 }) {
             lines.append("\n⚠️  \(note)")
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
@@ -507,7 +507,7 @@ enum Dispatcher {
         for occ in occurrences {
             lines.append("  \(occ.symbolName)  at \(occ.path):\(occ.line)")
         }
-        for note in [staleNote(resp.staleFiles), uncoveredNote(resp)].compactMap({ $0 }) {
+        for note in [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].compactMap({ $0 }) {
             lines.append("\n⚠️  \(note)")
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
@@ -550,7 +550,7 @@ extension Dispatcher {
             )
         }
 
-        if let note = staleNote(resp.staleFiles) {
+        if let note = staleNote(resp) {
             lines.append("\n⚠️  \(note)")
         }
         if let uncovered = resp.uncoveredFiles, !uncovered.isEmpty {
@@ -649,23 +649,48 @@ extension Dispatcher {
 
         // Decided per file from the index's own unit dates: a file is listed
         // when it changed after the newest unit that answers for it.
-        if status.staleFiles.isEmpty {
-            lines.append("\nNo indexed source file has changed since the index last read it.")
-        } else {
-            lines.append("\n\(staleHeader) (\(status.staleFileCount)):")
-            for file in status.staleFiles.prefix(20) { lines.append("  \(file)") }
-            if status.staleFileCount > 20 {
-                lines.append("  … and \(status.staleFileCount - 20) more")
-            }
-            lines.append(
-                "\nAnswers may show these files' old lines until Xcode re-indexes them; "
-                    + "it does so on its own while the project is open, or on a build."
-            )
-        }
-
+        lines.append(contentsOf: staleLines(status))
+        lines.append(contentsOf: otherPlatformLines(status))
         lines.append(contentsOf: coverageLines(status))
 
         return .init(content: [text(lines.joined(separator: "\n"))])
+    }
+
+    /// The status lines on the stale files, by what re-indexes them.
+    private static func staleLines(_ status: StatusResult) -> [String] {
+        guard !status.staleFiles.isEmpty else {
+            return ["\nNo indexed source file has changed since the index last read it."]
+        }
+        let package = Set(status.staleRebuiltByPackage)
+        let packageMark = "(package's own index)"
+        var lines = ["\n\(staleHeader) (\(status.staleFileCount)):"]
+        for file in status.staleFiles.prefix(20) {
+            lines.append("  \(file)" + (package.contains(file) ? "  \(packageMark)" : ""))
+        }
+        if status.staleFileCount > 20 {
+            lines.append("  … and \(status.staleFileCount - 20) more")
+        }
+        if status.staleFiles.count > package.count {
+            lines.append("\nAnswers may show these files' old lines \(xcodeReindexes).")
+        }
+        if !package.isEmpty {
+            lines.append(
+                (status.staleFiles.count > package.count ? "" : "\n")
+                    + "Files marked \(packageMark) show their old lines \(packageReindexes)."
+            )
+        }
+        return lines
+    }
+
+    /// The status lines on files whose code for another platform the index
+    /// has not read since they changed.
+    private static func otherPlatformLines(_ status: StatusResult) -> [String] {
+        let files = status.otherPlatformFiles
+        guard !files.isEmpty else { return [] }
+        return ["\nFiles whose code for another platform the index has not read since they changed (\(files.count)):"]
+            + files.prefix(20).map { "  \($0)" } + (files.count > 20 ? ["  … and \(files.count - 20) more"] : [])
+            + ["Their code under #if for that platform is missing from answers until its index is rebuilt; "
+                + "a word search finds uses there."]
     }
 
     /// The status lines on the Swift files the index has no unit for.
@@ -733,7 +758,7 @@ extension Dispatcher {
             lines.append("")
             lines.append(note)
         }
-        for note in [staleNote(resp.staleFiles), uncoveredNote(resp)].compactMap({ $0 }) {
+        for note in [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].compactMap({ $0 }) {
             lines.append("")
             lines.append("⚠️  \(note)")
         }
@@ -744,13 +769,32 @@ extension Dispatcher {
 
     static let staleHeader = "Changed since the index last read them"
 
+    /// What re-indexes a stale file Xcode's store holds.
+    static let xcodeReindexes = "until Xcode re-indexes them (on its own while the project is open, "
+        + "or on a build in Xcode or with xcodebuild)"
+    /// What re-indexes a stale file only a package's own store holds. No
+    /// platform is named: which one the language server indexes for is its
+    /// own setting.
+    static let packageReindexes = "until the package's index is rebuilt: `swift build --build-tests` in that "
+        + "package, or a language server started after the change"
+
     /// The note for files an answer names that changed after the index last
-    /// read them, or nil when there are none.
-    private static func staleNote(_ files: [String]?) -> String? {
-        guard let files, !files.isEmpty else { return nil }
-        let names = files.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
-        return "\(staleHeader): \(names). Their lines in this answer may be off until Xcode re-indexes them "
-            + "(it does so on its own while the project is open)."
+    /// read them, by what re-indexes them, or nil when there are none.
+    private static func staleNote(_ resp: Response) -> String? {
+        guard let files = resp.staleFiles, !files.isEmpty else { return nil }
+        let package = Set(resp.staleRebuiltByPackage ?? [])
+        let names = { (files: [String]) in files.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ") }
+        var parts: [String] = []
+        if case let byXcode = files.filter({ !package.contains($0) }), !byXcode.isEmpty {
+            parts.append("\(staleHeader): \(names(byXcode)). Their lines in this answer may be off \(xcodeReindexes).")
+        }
+        if case let byPackage = files.filter(package.contains), !byPackage.isEmpty {
+            parts.append(
+                "\(staleHeader), in a package's own index: \(names(byPackage)). Their lines in this answer may be "
+                    + "off \(packageReindexes)."
+            )
+        }
+        return parts.joined(separator: " ")
     }
 
     /// The note for a plan sourcekit-lsp did not check, or nil.
@@ -772,6 +816,17 @@ extension Dispatcher {
         let count = files.count == 1 ? "1 Swift file" : "\(files.count) Swift files"
         return "Uses may be missing: '\(name)' also appears in \(count) the index has no unit for: "
             + "\(shown). A word search finds the uses there."
+    }
+
+    /// The note for an answer whose name also appears in files whose code for
+    /// another platform the index has not read since they changed, or nil.
+    private static func otherPlatformNote(_ resp: Response) -> String? {
+        guard let name = resp.uncoveredName, let files = resp.otherPlatformFiles, !files.isEmpty else { return nil }
+        let shown = files.prefix(5).joined(separator: ", ") + (files.count > 5 ? ", …" : "")
+        let count = files.count == 1 ? "1 Swift file whose" : "\(files.count) Swift files whose"
+        return "Uses may be missing: '\(name)' also appears in \(count) code for another platform (under #if) "
+            + "the index has not read since \(files.count == 1 ? "it" : "they") changed: \(shown). "
+            + "A word search finds the uses there."
     }
 
     private static func text(_ string: String) -> Tool.Content {
