@@ -378,6 +378,14 @@ case "$output" in
     *"xcindex MCP tools"*) ;;
     *) fail "case14: expected the stale note to name the xcindex MCP tools, got: '$output'" ;;
 esac
-ok 'no note says "xcindex_*", "Index is current" or "Build in Xcode"'
+run_hook "$p5" "$home5"
+case "$output" in
+    *"before a rename, a deletion or a signature change, also word-search the name"*) ;;
+    *) fail "case14: expected the rule for when a word search is also needed, got: '$output'" ;;
+esac
+case "$output" in
+    *"local package's tests"*) fail "case14: still says a local package's tests are not indexed: '$output'" ;;
+esac
+ok 'no note says "xcindex_*", "Index is current" or "Build in Xcode"; the note states the rule'
 
 printf '\nAll %d session-start hook checks passed.\n' "$PASS"

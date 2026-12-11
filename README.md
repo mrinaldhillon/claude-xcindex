@@ -116,7 +116,7 @@ Exposed under `mcp__xcindex__*` (project-level `.mcp.json` install) or
 | Tool | Purpose |
 |---|---|
 | `find_symbol` | Name → candidate USRs with kind and defining file. |
-| `find_references` | Every occurrence with file, line, column, role. |
+| `find_references` | Occurrences with file, line, column, role: by `usr` for one symbol, or by name grouped by symbol. |
 | `find_definition` | The canonical definition site. |
 | `find_overrides` | All overriding implementations of a method. |
 | `find_conformances` | All types conforming to a protocol. |

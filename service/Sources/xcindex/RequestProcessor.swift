@@ -44,13 +44,21 @@ actor RequestProcessor {
     // MARK: - findRefs
 
     private func handleFindRefs(_ request: Request) async -> Response {
-        guard let symbolName = request.symbolName, !symbolName.isEmpty else {
-            return Response(error: "findRefs requires 'symbolName'")
+        let usr = request.usr.flatMap { $0.isEmpty ? nil : $0 }
+        let symbolName = request.symbolName.flatMap { $0.isEmpty ? nil : $0 }
+        guard usr != nil || symbolName != nil else {
+            return Response(error: "findRefs requires 'symbolName' or 'usr'")
         }
         do {
             let querier = try await makeQuerier(request)
-            let found = Self.naming(stale: querier, Response(occurrences: querier.findRefs(symbolName: symbolName)))
-            return Self.covering(found, querier: querier, request: request, name: symbolName)
+            let occurrences = usr.map { querier.findRefs(usr: $0) } ?? querier.findRefs(symbolName: symbolName ?? "")
+            var found = Self.naming(stale: querier, Response(occurrences: occurrences))
+            // Name each symbol in the answer, so rows of same-named symbols
+            // can be told apart.
+            found.symbols = Set(occurrences.map(\.usr)).sorted().compactMap { querier.symbolSummary(usr: $0) }
+            return Self.covering(
+                found, querier: querier, request: request, name: symbolName ?? occurrences.first?.symbolName
+            )
         } catch {
             return Response(error: error.localizedDescription)
         }
@@ -129,8 +137,10 @@ actor RequestProcessor {
             let radius = querier.blastRadius(filePath: filePath)
             var response = Response(blastRadius: radius)
             response.staleFiles = querier.staleFiles(among: [filePath] + radius.affectedFiles)
+            response.askedFileState = "\(querier.fileState(filePath))"
             if let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath) {
                 response.uncoveredFiles = querier.uncoveredSources(under: root).map { Coverage.relative($0, to: root) }
+                response.askedFileElsewhere = Coverage.elsewhere(filePath, root: root)
             }
             return response
         } catch {

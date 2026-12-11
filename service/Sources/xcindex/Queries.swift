@@ -65,7 +65,15 @@ final class IndexQuerier {
     /// substring scan is a fallback for operators or partial names, where
     /// `canonicalOccurrences(ofName:)` returns nothing.
     func findRefs(symbolName: String) -> [OccurrenceResult] {
-        let usrs = usrs(named: symbolName)
+        findRefs(usrs: usrs(named: symbolName))
+    }
+
+    /// All occurrences of the one symbol `usr`.
+    func findRefs(usr: String) -> [OccurrenceResult] {
+        findRefs(usrs: [usr])
+    }
+
+    private func findRefs(usrs: Set<String>) -> [OccurrenceResult] {
         var seen = Set<String>()
         var results: [OccurrenceResult] = []
 
@@ -119,6 +127,24 @@ final class IndexQuerier {
             }
         }
         return usrs
+    }
+
+    /// Kind, language and definition site of the symbol `usr`, for naming it
+    /// in an answer that holds several symbols.
+    func symbolSummary(usr: String) -> SymbolResult? {
+        let roles: SymbolRole = [.definition, .declaration, .reference, .call, .read, .write]
+        guard let occ = occurrences(ofUSR: usr, roles: roles).first(where: { !$0.location.isSystem }) else {
+            return nil
+        }
+        let definition = findDefinition(usr: usr)
+        return SymbolResult(
+            usr: usr,
+            name: occ.symbol.name,
+            kind: occ.symbol.kind.kindDescription,
+            language: occ.symbol.language.languageDescription,
+            definitionPath: definition?.path,
+            definitionLine: definition?.line
+        )
     }
 
     // MARK: - findSymbol
@@ -443,11 +469,20 @@ final class IndexStoreSource {
     /// clones and worktrees, whose package stores all end in
     /// `.build/index-build/<triple>/debug/index/store`) must never share a
     /// saved database. The readable tail is only for people looking in $TMPDIR.
+    /// Where the database folders go: `XCINDEX_DB_DIR` when set (the test
+    /// runner points it at a folder it removes after the run), else the per-user
+    /// temporary folder. On macOS `NSTemporaryDirectory()` does not follow a
+    /// changed `TMPDIR`.
+    static var databaseRoot: String {
+        ProcessInfo.processInfo.environment["XCINDEX_DB_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? NSTemporaryDirectory()
+    }
+
     static func databaseDirectory(for storePath: String) -> String {
         let real = (storePath as NSString).resolvingSymlinksInPath
         let hash = SHA256.hash(data: Data(real.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         let tail = String(real.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: " ", with: "_").suffix(40))
-        return (NSTemporaryDirectory() as NSString).appendingPathComponent("xcindex-db-\(hash)\(tail)")
+        return (databaseRoot as NSString).appendingPathComponent("xcindex-db-\(hash)\(tail)")
     }
 
     /// Re-read the units when the unit directory changed. The first read must

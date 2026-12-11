@@ -99,6 +99,12 @@ struct Response: Codable {
     var uncoveredFiles: [String]?
     /// The name searched for in `uncoveredFiles`; nil for blast_radius.
     var uncoveredName: String?
+    /// For blast_radius: where the asked file stands against the index
+    /// (`current`, `stale`, `noUnit`, `missing`).
+    var askedFileState: String?
+    /// For blast_radius: the asked file is not in the project the index
+    /// belongs to; the checkout or folder it is in instead.
+    var askedFileElsewhere: String?
 
     init(error: String) {
         self.error = error

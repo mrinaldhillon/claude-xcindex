@@ -2,9 +2,8 @@
 # xcindex: pre-grep hook (PreToolUse: Grep)
 #
 # When Claude is about to grep Swift/ObjC source, mention the xcindex MCP
-# tools for symbol questions, and what the index does not hold: it has no
-# entries for files outside the Xcode build (a local package's tests, for
-# one), so a word search is still how to find every use of a name.
+# tools, and ios-kit's rule (0.64.0) for when a word search is also needed:
+# a rename, a deletion as unused, every caller before a signature change.
 #
 # Fires only when the Grep call has an explicit Swift/ObjC signal
 # (glob ending in .swift/.m/.mm, type=swift, or a path ending in one of
@@ -43,7 +42,7 @@ cat <<'JSON'
 {
   "hookSpecificOutput": {
     "hookEventName": "PreToolUse",
-    "additionalContext": "[xcindex] Grep on Swift/ObjC source. To learn what a name is (its definition, kind, overrides, conformances, a file's dependents), the xcindex MCP tools (find_symbol, find_references, find_definition, blast_radius) answer from Xcode's index; skills: swift-find-references, swift-blast-radius, swift-refactor-plan, swift-rename-symbol. The index has no entries for files outside the Xcode build (a local package's tests, for one) and may lag recent edits, so a word search is still how to find every use of a name."
+    "additionalContext": "[xcindex] Grep on Swift/ObjC source. To learn what a name is or who uses it, the xcindex MCP tools (find_symbol, then find_references / find_definition / find_overrides / find_conformances with its usr, and blast_radius for a file) answer from Xcode's index and the local packages' own; skills: swift-find-references, swift-blast-radius, swift-refactor-plan, swift-rename-symbol. For reading who uses a symbol, the answer is enough, and it names any file it has no unit for; before a rename, a deletion or a signature change, also word-search the name."
   }
 }
 JSON
