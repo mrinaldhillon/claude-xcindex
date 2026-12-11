@@ -48,13 +48,19 @@ Before each query it checks the store's unit directory and the sources, and
 registers, drops or re-imports the units that changed, so units Xcode writes
 while a session runs are seen at the next query. One loss is accepted: code
 under `#if` that only one variant compiles is missing when that variant's
-unit predates the file's last edit.
+unit predates the file's last edit. It is named instead of hidden (see
+[Code for another platform](#code-for-another-platform)).
 
 ## Freshness
 
 Xcode re-indexes edited files on its own while the project is open, and on
-a build. Until it does, the index holds a file's older lines. `xcindex`
-never builds; it says which files are behind.
+a build, in the app or with `xcodebuild` (which writes the same store,
+following the same DerivedData location). A local package's own index is
+re-indexed by `swift build --build-tests` in the package, or by a language
+server (sourcekit-lsp) that starts after the change; a running one
+re-indexes only the files its client reports changed. Until then, the
+index holds a file's older lines. `xcindex` never builds; it says which
+files are behind, and what re-indexes each.
 
 **Per file, from the index's own dates.** A file is *stale* when it changed
 after the newest unit that answers for it. That holds whoever changed the
@@ -64,8 +70,14 @@ newer unit, with nothing to reset between sessions.
 - Every answer names the stale files it mentions:
 
   > ⚠️  Changed since the index last read them: UserService.swift. Their
-  > lines in this answer may be off until Xcode re-indexes them (it does so
-  > on its own while the project is open).
+  > lines in this answer may be off until Xcode re-indexes them (on its own
+  > while the project is open, or on a build in Xcode or with xcodebuild).
+
+  For a file only a package's own index holds (its tests, in a project
+  whose Xcode scheme does not build them), the note says instead: "until
+  the package's index is rebuilt: `swift build --build-tests` in that
+  package, or a language server started after the change". `status` marks
+  those files `(package's own index)`.
 
 - `status` lists every stale file the index answers for.
 - `plan_rename` marks a range red when its file is stale
@@ -129,6 +141,31 @@ files, so `xcindex` says where they are:
 - `plan_rename` adds the `uses_outside_index` warning, and `blast_radius`
   says its dependents and covering tests may be missing.
 
+### Code for another platform
+
+A file can have a current unit for one platform and only older ones for
+another: a package indexed for the Mac, then edited, then indexed for the
+iPhone (ios-kit 0.64.2's language server does this), or an app's simulator
+unit older than its device one. The older units are dropped, so code under
+`#if` that only the other platform compiles is missing from answers, while
+the file reads as current.
+
+`xcindex` names such a file when a dropped platform differs from every
+current one in what the file's `#if` and `#elseif` lines test: `os(…)` and
+`canImport(…)` the system, `targetEnvironment(…)` simulator or device,
+`arch(…)` the CPU (the `arm64e` variants count as `arm64`). A file branching
+only on `os(macOS)` loses nothing when an older simulator unit is dropped
+beside a current device one; a file testing `targetEnvironment(simulator)`
+does. Only the project's own sources are named, not files Xcode generates
+into DerivedData.
+
+- `status` lists them: "Files whose code for another platform the index has
+  not read since they changed".
+- An answer whose name appears in one says "Uses may be missing: 'X' also
+  appears in 1 Swift file whose code for another platform (under #if) the
+  index has not read since it changed: …". A word search finds the uses.
+- `plan_rename` adds the `uses_outside_index` warning.
+
 The project's files come from `git ls-files` (tracked and unignored), or a
 walk that skips hidden and vendored trees outside a git checkout.
 
@@ -154,7 +191,9 @@ Finding the right `Index.noindex/DataStore` from a project path:
    or `.xcodeproj` inside it.
 3. Scan Xcode's `IDECustomDerivedDataLocation`, if set, and the default
    `~/Library/Developer/Xcode/DerivedData/`. A relative custom location
-   resolves against the project's directory, as Xcode does, and holds
+   resolves, as Xcode and `xcodebuild` do, against the folder holding the
+   `.xcworkspace` or `.xcodeproj`, or against a package folder itself when
+   the project is a package opened without one, and holds
    an unhashed `<ProjectName>` folder; other locations hold hashed
    `<ProjectName>-*` folders. Both forms are matched.
 4. Check each candidate's `info.plist` `WorkspacePath`, with symlinks

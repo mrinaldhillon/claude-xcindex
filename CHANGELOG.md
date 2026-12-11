@@ -10,6 +10,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+From the feedback on mrinaldhillon/ios-kit#53 and ios-kit 0.64.2, whose
+language server now indexes local packages for the iPhone beside the older
+Mac store.
+
+### Fixed
+- The stale note names what re-indexes each file. Xcode re-indexes a file an
+  Xcode store holds (on its own while the project is open, or on a build in
+  Xcode or with `xcodebuild`). A file only a local package's own index holds,
+  such as its tests, is re-indexed by `swift build --build-tests` in the
+  package or a language server started after the change; the note said Xcode,
+  which never does. `status` marks those files `(package's own index)`, and the
+  session-start note names both.
+- A file whose code for another platform the index has not read since it
+  changed is named, instead of its `#if` code going missing without a word. A
+  file keeps a current unit for one platform while an older one for another is
+  dropped: a package indexed for the Mac, edited, then indexed for the iPhone,
+  or an app's simulator unit older than its device one. The file is named when
+  a dropped platform differs from every current one in what its `#if` lines
+  test (`os`/`canImport`, `targetEnvironment`, `arch`): in `status`, in answers
+  whose name appears in it ("Uses may be missing: … code for another
+  platform"), and as `plan_rename`'s `uses_outside_index`. On kardiya's store,
+  `Bench.swift` and `Probes.swift` (`#if targetEnvironment(simulator)`, last
+  indexed for the simulator before their edits) are named; `Cases.swift`
+  (`#if os(macOS)`) is not.
+- A relative custom DerivedData location resolves against a package folder
+  itself when the project is a package opened without an .xcodeproj, as Xcode
+  and `xcodebuild` do; it looked one folder up and found nothing.
+
+### Changed
+- A call with neither `projectPath` nor `indexStorePath` still fails, but the
+  message names the project in the session's folder ("pass projectPath:
+  …/App.xcodeproj"), or lists several. It never answers from a guessed
+  project.
+
+
 ### Fixed
 - `blast_radius` on a path with no file behind it (a mistyped path, or a file
   about to be created) no longer answers "safe to edit in isolation". It says

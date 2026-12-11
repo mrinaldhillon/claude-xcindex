@@ -174,6 +174,13 @@ case "$output" in
     *) fail "case6: expected ', ...' ellipsis when >5 files are stale, got: '$output'" ;;
 esac
 ok 'stale index reports count and truncates the file list with ellipsis'
+# The files can be a local package's own (its tests): Xcode does not
+# re-index those, so the note also names what does (2.2.6).
+case "$output" in
+    *'`swift build --build-tests`'*"language server started after the change"*) ;;
+    *) fail "case6: expected the note to name what re-indexes a package's own files, got: '$output'" ;;
+esac
+ok "stale note names what re-indexes a package's own files"
 
 # ── Case 7: vendored dependency trees must be pruned ─────────────────────────
 # SPM checkouts under .build (and Pods/node_modules) are not the user's code and

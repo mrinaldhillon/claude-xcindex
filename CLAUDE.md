@@ -97,10 +97,17 @@ IndexStoreDB closes each database and saves it for the next start.
 ### Freshness model
 
 Xcode re-indexes edited files on its own while the project is open, and on a
-build; the plugin never builds. Staleness is decided per file by the server
-from the index's own dates: a file is stale when it changed after the newest
-unit that answers for it (`IndexQuerier.fileState`), whoever changed it, and
-stops being stale as soon as Xcode writes a newer unit.
+build (in the app or with `xcodebuild`); a local package's own store is
+re-indexed by `swift build --build-tests` or a language server's start. The
+plugin never builds. Staleness is decided per file by the server from the
+index's own dates: a file is stale when it changed after the newest unit that
+answers for it (`IndexQuerier.fileState`), whoever changed it, and stops being
+stale as soon as a newer unit is written. The note names what re-indexes it:
+Xcode when an Xcode store (`…/Index.noindex/DataStore`) holds a unit for it,
+else the package's build (`IndexQuerier.rebuiltByPackageOnly`). A file whose
+code for another platform no current unit holds, and whose `#if` lines test
+what differs, is named too (`UnitTable.otherPlatformGaps`,
+`IndexQuerier.otherPlatformFiles`).
 
 - Every answer names the files it mentions that are stale (`Response.staleFiles`,
   formatted by `Dispatcher.staleNote`); `status` lists every stale file.
@@ -118,7 +125,7 @@ Hooks **warn, never act** — no automatic builds. This is deliberate.
 `.xcworkspace`/`.xcodeproj` inside it (workspace preferred; a bundle-less
 directory, e.g. a SwiftPM package, keeps its own name); it then checks for
 a custom `IDECustomDerivedDataLocation` from Xcode defaults (absolute, or relative
-resolved against the project's own directory) plus the default
+resolved against the folder holding the bundle, or a package folder itself) plus the default
 `~/Library/Developer/Xcode/DerivedData/` root, and matches both
 `<ProjectName>` and `<ProjectName>-*` containers under whichever root(s)
 apply. Each candidate container is verified against its `info.plist`

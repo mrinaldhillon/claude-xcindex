@@ -23,7 +23,10 @@ somehow. Three ways to tell it which:
 - `indexStorePath: string` — absolute path to the DataStore directory.
   Overrides `projectPath`. Useful in CI or when you've built with
   `swift build` and want to point at `.build/<triple>/debug/index/store`.
-- *Neither* — the plugin errors with a clear message. It does not guess.
+- *Neither* — the plugin errors with a clear message. It does not guess:
+  the message names the project in the session's folder ("pass
+  projectPath: …/App.xcodeproj"), or lists them when there are several, for
+  the next call to pass.
 
 Use `status` first if you don't know the path.
 
@@ -189,7 +192,9 @@ when you suspect the index is stale.
   "summary": "Index store found at … (last modified 2026-04-19T09:22:31Z).",
   "projectRoot": "/Users/me/MyApp",
   "additionalStores": ["/Users/me/MyApp/Packages/Core/.build/index-build/arm64-apple-macosx/debug/index/store"],
-  "uncoveredFiles": ["Packages/Core/Tests/CoreTests/AuthTests.swift"]
+  "uncoveredFiles": ["Packages/Core/Tests/CoreTests/AuthTests.swift"],
+  "staleRebuiltByPackage": [],
+  "otherPlatformFiles": ["Packages/Core/Sources/Core/Probes.swift"]
 }
 ```
 
@@ -208,6 +213,14 @@ not computed.
 Every answer whose name also appears in such a file says so, naming the
 files; `blast_radius` says its dependents and covering tests may be missing
 when any exist.
+
+`staleRebuiltByPackage` lists the stale files only a local package's own
+index holds: `swift build --build-tests` in the package, or a language
+server started after the change, re-indexes them, not Xcode. The text marks
+them `(package's own index)`. `otherPlatformFiles` lists the files whose
+code for another platform, under `#if`, the index has not read since they
+changed (see [how-it-works.md](how-it-works.md#code-for-another-platform));
+answers whose name appears in one name it too.
 
 ---
 
@@ -355,7 +368,8 @@ reconciliation. Common codes:
 - `sourcekit_lsp_error` — catch-all for unexpected error types; see stderr.
 - `lsp_file_read_failed` — could not read the declaration file for `didOpen`.
 - `uses_outside_index` — the old name also appears in Swift files the index
-  has no unit for (listed after the plan); uses there are not in it.
+  has no unit for, or whose code for another platform it has not read since
+  they changed (listed after the plan); uses there may not be in it.
 - `compile_commands_missing` — `.xcodeproj` workspace lacks
   `compile_commands.json` or `buildServer.json`.
 - `sourcekit_lsp_needs_compile_commands` — .xcodeproj + LSP returned empty.

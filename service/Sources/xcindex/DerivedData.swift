@@ -10,7 +10,9 @@ import Foundation
 ///     result (basename without extension).
 ///  3. Build an ordered, deduplicated list of base directories to scan:
 ///     the user's custom `IDECustomDerivedDataLocation` (absolute as-is,
-///     relative resolved against the project's directory), followed by the
+///     relative resolved against the folder holding the .xcodeproj or
+///     .xcworkspace, or against a package folder itself, as Xcode and
+///     xcodebuild do), followed by the
 ///     default root (`derivedDataBaseOverride` if given, else
 ///     `~/Library/Developer/Xcode/DerivedData`).
 ///  4. Scan each base for entries named exactly `<ProjectName>` (the
@@ -47,23 +49,33 @@ enum DerivedDataLocator {
     ///   DerivedData location. Defaults to reading Xcode's real
     ///   preferences; tests should pass `.none` or `.value(...)` so they
     ///   never depend on the developer's machine state.
+    /// - Parameter sessionDirectory: The session's folder. Never used in
+    ///   place of `projectPath`: when neither path is given, the error names
+    ///   the projects in it.
     static func indexStorePath(
         projectPath: String?,
         indexStorePath: String?,
         derivedDataBaseOverride: URL? = nil,
-        customLocation: CustomLocation = .readFromXcodeDefaults
+        customLocation: CustomLocation = .readFromXcodeDefaults,
+        sessionDirectory: String? = nil
     ) throws -> String {
         if let explicit = indexStorePath, !explicit.isEmpty {
             return explicit
         }
 
         guard let projectPath, !projectPath.isEmpty else {
-            throw LocatorError.noProjectPath
+            throw LocatorError.noProjectPath(candidates: sessionDirectory.map(projectCandidates(in:)) ?? [])
         }
 
         let projectURL = resolveProjectBundle(URL(fileURLWithPath: projectPath))
         let projectName = projectURL.deletingPathExtension().lastPathComponent
-        let projectDir = projectURL.deletingLastPathComponent()
+        // A relative custom location sits beside the .xcodeproj/.xcworkspace,
+        // or inside a package folder opened without one.
+        var isDirectory: ObjCBool = false
+        let isPackageFolder = !["xcodeproj", "xcworkspace"].contains(projectURL.pathExtension)
+            && FileManager.default.fileExists(atPath: projectURL.path, isDirectory: &isDirectory)
+            && isDirectory.boolValue
+        let projectDir = isPackageFolder ? projectURL : projectURL.deletingLastPathComponent()
 
         guard !projectName.isEmpty else {
             throw LocatorError.invalidProjectPath(projectPath)
@@ -154,6 +166,19 @@ enum DerivedDataLocator {
     }
 
     // MARK: - Project resolution
+
+    /// The projects a call could mean, in `directory`: its workspaces, else
+    /// its projects, else the folder itself when it holds a Package.swift.
+    static func projectCandidates(in directory: String) -> [String] {
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []
+        for ext in ["xcworkspace", "xcodeproj"] {
+            let found = entries.filter { ($0 as NSString).pathExtension == ext }.sorted()
+            if !found.isEmpty {
+                return found.map { (directory as NSString).appendingPathComponent($0) }
+            }
+        }
+        return entries.contains("Package.swift") ? [directory] : []
+    }
 
     /// Maps a plain directory to the Xcode bundle it contains, preferring a
     /// workspace, so a repo directory finds the same DerivedData as its
@@ -274,7 +299,8 @@ enum DerivedDataLocator {
     // MARK: - Errors
 
     enum LocatorError: LocalizedError {
-        case noProjectPath
+        /// With the projects in the session's folder, to name, never to use.
+        case noProjectPath(candidates: [String] = [])
         case invalidProjectPath(String)
         case noDerivedData(String, String)
         case noMatchingWorkspace(String, [String])
@@ -282,8 +308,15 @@ enum DerivedDataLocator {
 
         var errorDescription: String? {
             switch self {
-            case .noProjectPath:
-                return "Either 'projectPath' or 'indexStorePath' must be provided."
+            case .noProjectPath(let candidates):
+                let base = "Either 'projectPath' or 'indexStorePath' must be provided"
+                switch candidates.count {
+                case 0: return base + "."
+                case 1: return base + ": pass projectPath: \(candidates[0]), the project in this session's folder."
+                default:
+                    return base + ". This session's folder holds several projects; pass the one to ask "
+                        + "as projectPath: " + candidates.joined(separator: ", ") + "."
+                }
             case .invalidProjectPath(let path):
                 return "Could not derive project name from path: \(path)"
             case .noDerivedData(let name, let base):

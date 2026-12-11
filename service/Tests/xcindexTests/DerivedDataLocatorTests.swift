@@ -184,6 +184,31 @@ struct DerivedDataLocatorTests {
         #expect(resolved.hasSuffix("/proj/DerivedData/MyApp/Index.noindex/DataStore"))
     }
 
+    @Test("relative custom location resolves against a package folder itself, as xcodebuild does")
+    func relativeCustomLocationForPackageFolder() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // A SwiftPM package opened in Xcode or built with xcodebuild, no
+        // .xcodeproj: Xcode puts DerivedData/<name> inside the package folder.
+        let package = root.appendingPathComponent("pkg")
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        try "// swift-tools-version: 6.0\n".write(
+            to: package.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8
+        )
+        try makeContainer(
+            package.appendingPathComponent("DerivedData/pkg"), withIndexStore: true, workspacePath: package.path
+        )
+
+        let resolved = try? DerivedDataLocator.indexStorePath(
+            projectPath: package.path,
+            indexStorePath: nil,
+            derivedDataBaseOverride: root.appendingPathComponent("does-not-exist"),
+            customLocation: .value("DerivedData")
+        )
+        #expect(resolved?.hasSuffix("/pkg/DerivedData/pkg/Index.noindex/DataStore") == true)
+    }
+
     @Test("absolute custom location is scanned alongside the default root")
     func absoluteCustomLocationScannedAlongsideDefaultRoot() throws {
         let root = try makeTempDir()

@@ -74,6 +74,11 @@ struct StatusResult: Codable {
     var uncoveredFiles: [String] = []
     /// Local packages' own stores read beside `indexStorePath`.
     var additionalStores: [String] = []
+    /// The stale files that only a package's own build re-indexes.
+    var staleRebuiltByPackage: [String] = []
+    /// Files whose code for another platform the index has not read since
+    /// they changed (relative to the project root when one is known).
+    var otherPlatformFiles: [String] = []
 }
 
 struct BlastRadiusResult: Codable {
@@ -94,10 +99,17 @@ struct Response: Codable {
     var renamePlan: RenamePlan?
     /// Files named in this answer that changed after the index last read them.
     var staleFiles: [String]?
+    /// The `staleFiles` that only a package's own build re-indexes; the rest
+    /// Xcode re-indexes.
+    var staleRebuiltByPackage: [String]?
+    /// Files whose code for another platform the index has not read since
+    /// they changed, that mention the name asked about.
+    var otherPlatformFiles: [String]?
     /// Swift files the index has no unit for that mention the name asked
     /// about (relative to the project root); for blast_radius, all of them.
     var uncoveredFiles: [String]?
-    /// The name searched for in `uncoveredFiles`; nil for blast_radius.
+    /// The name searched for in `uncoveredFiles` and `otherPlatformFiles`;
+    /// nil for blast_radius.
     var uncoveredName: String?
     /// For blast_radius: where the asked file stands against the index
     /// (`current`, `stale`, `noUnit`, `missing`).
