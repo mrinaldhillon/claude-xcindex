@@ -90,10 +90,13 @@ case "$ctx" in
     *"no false positives"*|*"Continue with Grep only"*) fail "nudge text overclaims the index: '$ctx'" ;;
 esac
 case "$ctx" in
-    *"no entries for files outside the Xcode build"*) ;;
-    *) fail "nudge text: expected it to say which files have no index entries, got: '$ctx'" ;;
+    *"before a rename, a deletion or a signature change, also word-search the name"*) ;;
+    *) fail "nudge text: expected the rule for when a word search is also needed, got: '$ctx'" ;;
 esac
-ok 'the nudge names the index limits and does not overclaim'
+case "$ctx" in
+    *"local package's tests"*) fail "nudge text: still says a local package's tests are not indexed: '$ctx'" ;;
+esac
+ok 'the nudge states when a word search is also needed and does not overclaim'
 
 # ── No Swift signal → silent ─────────────────────────────────────────────────
 run_env '{"pattern":"TODO"}'

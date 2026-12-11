@@ -41,7 +41,8 @@ The subagent has `find_symbol`, `find_references`, `find_definition`,
 1. `find_symbol(symbolName: "OldName")` → resolve to a USR + definition site.
 2. Confirm the USR is the right kind/module. If multiple match, return to the
    main session and ask.
-3. `find_references(symbolName: "OldName")` → every occurrence.
+3. `find_references(usr: "<USR from step 1>")` → that symbol's occurrences. Skip rows
+   marked `implicit`: the compiler generated them; they are not written in the source.
 4. `Edit` each site precisely. The definition site is handled last and may need
    a different replacement (e.g. class header vs. body usage).
 5. Return: number of files touched, list of edited paths, anything skipped.

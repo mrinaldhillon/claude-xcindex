@@ -97,16 +97,20 @@ private enum ToolDefinitions {
 
     static let findReferences = Tool(
         name: "find_references",
-        description: "Find every occurrence of a Swift/ObjC symbol in Xcode's pre-built semantic index. " +
-            "Returns exact file+line+column+role for each reference — no false positives from " +
-            "comments, strings, or same-named symbols in other modules. " +
-            "Call find_symbol first if you need to disambiguate overloads. " +
-            "Requires the project to have been built in Xcode at least once.",
+        description: "Find the occurrences of a Swift/ObjC symbol in Xcode's index (and a local package's " +
+            "own), each with file+line+column+role. Pass usr (from find_symbol) for exactly one " +
+            "symbol. A symbolName matches every symbol with that name, in any type or module, and the " +
+            "answer groups the rows by symbol, saying how many there are. The answer also names files " +
+            "the index has no unit for that mention the name. For reading who uses a symbol, the answer " +
+            "is enough; before a rename, a deletion or a signature change, also word-search the name.",
         inputSchema: Schema.object(
             properties: [
+                "usr": Schema.string(
+                    "USR of exactly one symbol, from find_symbol. Takes precedence over symbolName."
+                ),
                 "symbolName": Schema.string(
-                    "Exact name of the symbol to look up (e.g. 'UserService', 'fetchUser', 'AuthProtocol'). " +
-                        "Case-sensitive. Use the declaration name, not a qualified path."
+                    "Name of the symbol (e.g. 'UserService', 'fetchUser(id:)'). Case-sensitive; " +
+                        "matches every symbol of that name. Use the declaration name, not a qualified path."
                 ),
                 "projectPath": Schema.projectParams["projectPath"]!,
                 "indexStorePath": Schema.projectParams["indexStorePath"]!,
@@ -115,8 +119,7 @@ private enum ToolDefinitions {
                         "For very common symbols, increase only if you need the full picture.",
                     min: 1, max: 500, default: 100
                 )
-            ],
-            required: ["symbolName"]
+            ]
         )
     )
 
@@ -235,8 +238,11 @@ private enum ToolDefinitions {
             "green-indexstore for direct refs, yellow-disagreement for " +
             "operator/subscript/label cases whose range end cannot be verified " +
             "from the index alone, red-stale where the old name no longer stands at the range " +
-            "or the file changed after the index last read it. " +
-            "NEVER mutates files — the returned JSON plan is an input for a " +
+            "or the file changed after the index last read it. The name check skips implicit " +
+            "occurrences, init, deinit, subscript and callAsFunction: those keep their tier " +
+            "unchecked, so read each before editing. " +
+            "NEVER edits source files; checking ranges with sourcekit-lsp may let it index into " +
+            "the project's .build/index-build. The returned JSON plan is an input for a " +
             "subsequent sequence of Edit calls. Refuses on invalid identifiers, " +
             "SDK symbols, synthesized members, or when XCINDEX_DISABLE_PLAN_RENAME=1.",
         inputSchema: Schema.object(
@@ -297,8 +303,10 @@ enum Dispatcher {
     // MARK: find_references
 
     private static func findReferences(_ args: [String: Value], _ processor: RequestProcessor) async -> CallTool.Result {
-        guard let symbolName = args["symbolName"]?.stringValue, !symbolName.isEmpty else {
-            return error("find_references requires 'symbolName'")
+        let usr = args["usr"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        let symbolName = args["symbolName"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        guard usr != nil || symbolName != nil else {
+            return error("find_references requires 'symbolName' or 'usr'")
         }
         let maxResults = args["maxResults"]?.intValue ?? 100
         let req = Request(
@@ -306,8 +314,7 @@ enum Dispatcher {
             projectPath: args["projectPath"]?.stringValue,
             indexStorePath: args["indexStorePath"]?.stringValue,
             symbolName: symbolName,
-            usr: nil,
-            filePath: nil
+            usr: usr
         )
         let resp = await processor.handle(req)
         if let err = resp.error {
@@ -316,32 +323,67 @@ enum Dispatcher {
 
         let occurrences = resp.occurrences ?? []
         let capped = Array(occurrences.prefix(maxResults))
-        let truncated = occurrences.count > capped.count
+        let name = symbolName ?? occurrences.first?.symbolName ?? usr ?? ""
 
         var lines: [String] = []
         if capped.isEmpty {
-            lines.append("No references found for '\(symbolName)'.")
+            lines.append("No references found for '\(name)'.")
             lines.append("Check that the project has been built in Xcode and the symbol name is exact.")
             if let note = uncoveredNote(resp) {
                 lines.append("\n⚠️  \(note)")
             }
         } else {
-            let suffix = truncated ? " (showing first \(capped.count))" : ""
-            lines.append("Found \(occurrences.count) reference(s) for '\(symbolName)'\(suffix):\n")
-            for occ in capped {
-                lines.append("  \(occ.path):\(occ.line):\(occ.column)  [\(occ.roles.joined(separator: ", "))]")
-            }
-            if let note = staleNote(resp.staleFiles) {
+            lines = referenceLines(capped, total: occurrences.count, name: name, symbols: resp.symbols ?? [])
+            for note in [staleNote(resp.staleFiles), uncoveredNote(resp)].compactMap({ $0 }) {
                 lines.append("\n⚠️  \(note)")
             }
-            if let note = uncoveredNote(resp) {
-                lines.append("\n⚠️  \(note)")
-            }
-            if truncated {
+            if occurrences.count > capped.count {
                 lines.append("\nResults truncated. Increase maxResults to see all \(occurrences.count) occurrences.")
             }
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
+    }
+
+    /// The rows of a find_references answer. When the rows belong to more
+    /// than one symbol (a name several symbols share), the answer says so
+    /// first and groups the rows under each symbol: kind, definition
+    /// file:line, then the USR. An implicit row (generated by the compiler:
+    /// a macro expansion, an implied call) is said not to be a separate use.
+    static func referenceLines(
+        _ rows: [OccurrenceResult], total: Int, name: String, symbols: [SymbolResult]
+    ) -> [String] {
+        let shown = rows.count < total ? " (showing first \(rows.count))" : ""
+        func row(_ occ: OccurrenceResult) -> String {
+            let base = "  \(occ.path):\(occ.line):\(occ.column)  [\(occ.roles.joined(separator: ", "))]"
+            return occ.roles.contains("implicit")
+                ? base + "  implicit: generated by the compiler, not written here; not a separate use"
+                : base
+        }
+        func count(_ rows: [OccurrenceResult]) -> String {
+            let implicit = rows.filter { $0.roles.contains("implicit") }.count
+            return implicit == 0 ? "" : " (\(implicit) implicit: not a separate use)"
+        }
+        let groups = Dictionary(grouping: rows, by: \.usr)
+        guard groups.count > 1 else {
+            return ["Found \(total) reference(s) for '\(name)'\(count(rows))\(shown):\n"] + rows.map(row)
+        }
+        let byUSR = Dictionary(symbols.map { ($0.usr, $0) }, uniquingKeysWith: { first, _ in first })
+        var lines = ["\(groups.count) symbols named '\(name)'; pass usr for one.\(shown)"]
+        let ordered = groups.keys.sorted { lhs, rhs in
+            let left = byUSR[lhs].map { "\($0.definitionPath ?? ""):\($0.definitionLine ?? 0)" } ?? lhs
+            let right = byUSR[rhs].map { "\($0.definitionPath ?? ""):\($0.definitionLine ?? 0)" } ?? rhs
+            return left < right
+        }
+        for usr in ordered {
+            let members = groups[usr] ?? []
+            let symbol = byUSR[usr]
+            let site = symbol.flatMap { sym in sym.definitionPath.map { "\($0):\(sym.definitionLine ?? 0)" } }
+                ?? "definition not in the index"
+            lines.append("")
+            lines.append("\(symbol?.kind ?? "symbol")  \(site)  \(usr)  — \(members.count) reference(s)\(count(members)):")
+            lines.append(contentsOf: members.map(row))
+        }
+        return lines
     }
 
     // MARK: find_symbol
@@ -498,7 +540,15 @@ extension Dispatcher {
         }
 
         let fileName = (filePath as NSString).lastPathComponent
-        var lines = blastRadiusLines(br, fileName: fileName)
+        var lines = blastRadiusLines(br, fileName: fileName, state: resp.askedFileState)
+        if let elsewhere = resp.askedFileElsewhere {
+            lines.insert(
+                "⚠️  '\(fileName)' is not in the project this index belongs to: it is in \(elsewhere). "
+                    + "These answers describe the indexed project's files, not that checkout's; pass its "
+                    + "projectPath for its own index.\n",
+                at: 0
+            )
+        }
 
         if let note = staleNote(resp.staleFiles) {
             lines.append("\n⚠️  \(note)")
@@ -517,9 +567,24 @@ extension Dispatcher {
     }
 
     /// Format the blast-radius result into output lines (without the
-    /// freshness note, which the caller appends).
-    private static func blastRadiusLines(_ br: BlastRadiusResult, fileName: String) -> [String] {
+    /// freshness note, which the caller appends). "Safe to edit in
+    /// isolation" is said only for a file the index has read as it is now:
+    /// for a file with no unit, or one changed after its unit, the
+    /// dependents are unknown, and that is said first, in place of a result.
+    private static func blastRadiusLines(_ br: BlastRadiusResult, fileName: String, state: String?) -> [String] {
+        if state == "noUnit" {
+            return [
+                "'\(fileName)' has no index unit yet (new, or outside every built target): its dependents "
+                    + "are unknown, not absent. A word search finds uses of its symbols."
+            ]
+        }
         guard !br.affectedFiles.isEmpty else {
+            if state == "stale" {
+                return [
+                    "'\(fileName)' changed after the index last read it: the index finds no dependents, "
+                        + "but dependents of its new code are unknown. A word search finds uses of its symbols."
+                ]
+            }
             return ["No dependents found for '\(fileName)' — safe to edit in isolation."]
         }
 
@@ -607,7 +672,7 @@ extension Dispatcher {
         return [
             "\nSwift files with no index unit (\(status.uncoveredFiles.count)); answers cannot include uses in them:"
         ] + Coverage.byDirectory(status.uncoveredFiles, under: "").map { "  \($0.directory) (\($0.count))" } + [
-            "They are outside every target Xcode builds (a local package's tests, for one); "
+            "They are outside every target Xcode builds, or not indexed yet (new files); "
                 + "a word search finds uses there."
         ]
     }
@@ -657,13 +722,9 @@ extension Dispatcher {
             lines.append("")
             lines.append("⚠️  Plan truncated to \(plan.ranges.count) of \(fullPlan.ranges.count) ranges. Re-invoke with a larger `maxRanges` to see the rest.")
         }
-        if plan.refusal == nil, !plan.ranges.isEmpty,
-           plan.warnings.contains(.reconciliationUnavailable) || plan.warnings.contains(.reconciliationEmpty) {
+        if let note = unreconciledNote(plan) {
             lines.append("")
-            lines.append(
-                "⚠️  Not reconciled with sourcekit-lsp: green-indexstore ranges were checked against the "
-                    + "files' text, not confirmed by the compiler. Review them before editing; see warnings."
-            )
+            lines.append(note)
         }
         for note in [staleNote(resp.staleFiles), uncoveredNote(resp)].compactMap({ $0 }) {
             lines.append("")
@@ -683,6 +744,17 @@ extension Dispatcher {
         let names = files.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
         return "\(staleHeader): \(names). Their lines in this answer may be off until Xcode re-indexes them "
             + "(it does so on its own while the project is open)."
+    }
+
+    /// The note for a plan sourcekit-lsp did not check, or nil.
+    private static func unreconciledNote(_ plan: RenamePlan) -> String? {
+        guard plan.refusal == nil, !plan.ranges.isEmpty,
+              plan.warnings.contains(.reconciliationUnavailable) || plan.warnings.contains(.reconciliationEmpty)
+        else { return nil }
+        return "⚠️  Not reconciled with sourcekit-lsp: no range is confirmed by the compiler. Green "
+            + "ranges had the old name checked at their line and column, except implicit "
+            + "occurrences, init, deinit, subscript and callAsFunction, which are not checked. "
+            + "Review them before editing; see warnings."
     }
 
     /// The note for an answer whose name also appears in Swift files the

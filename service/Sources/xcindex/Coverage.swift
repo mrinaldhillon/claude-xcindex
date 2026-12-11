@@ -1,8 +1,8 @@
 import Foundation
 
-/// What the index does not cover. A Swift file outside every target Xcode
-/// builds (a local package's tests, which run only under `swift test`) has no
-/// unit, so no answer can include a use there. `Coverage` finds those files
+/// What the index does not cover. A Swift file outside every target that was
+/// indexed, or one not indexed yet, has no unit, so no answer can include a use
+/// there. `Coverage` finds those files
 /// and the ones among them that mention a name.
 enum Coverage {
     /// The project's root directory: from `projectPath` (the directory of an
@@ -192,5 +192,31 @@ enum Coverage {
             }
         }
         return found
+    }
+
+    // MARK: - Which checkout a file is in
+
+    /// When `path` is not in the project at `root` (another clone, or a git
+    /// worktree, nested under `root` or not), the checkout or folder it is in;
+    /// nil when it is in the project. Compared by git top-level directory when
+    /// both are in git, else by path.
+    static func elsewhere(_ path: String, root: String) -> String? {
+        let file = IndexQuerier.canonical(path)
+        let project = IndexQuerier.canonical(root)
+        if let fileTop = checkoutRoot(of: (file as NSString).deletingLastPathComponent),
+           let projectTop = checkoutRoot(of: project) {
+            return fileTop == projectTop ? nil : fileTop
+        }
+        let prefix = project.hasSuffix("/") ? project : project + "/"
+        return file.hasPrefix(prefix) ? nil : (file as NSString).deletingLastPathComponent
+    }
+
+    /// The top-level directory of the git checkout (clone or worktree) that
+    /// holds `directory`, canonical; nil outside git.
+    static func checkoutRoot(of directory: String) -> String? {
+        guard let out = runCommand("/usr/bin/git", args: ["-C", directory, "rev-parse", "--show-toplevel"]),
+              case let top = out.trimmingCharacters(in: .whitespacesAndNewlines), !top.isEmpty
+        else { return nil }
+        return IndexQuerier.canonical(top)
     }
 }

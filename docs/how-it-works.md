@@ -70,17 +70,37 @@ newer unit, with nothing to reset between sessions.
 - `status` lists every stale file the index answers for.
 - `plan_rename` marks a range red when its file is stale
   (`file_newer_than_unit`) or when the old name no longer stands at its line
-  and column (`name_not_at_range`), so a plan never offers a stale range as
-  green.
+  and column (`name_not_at_range`). The name check skips implicit
+  occurrences (compiler-generated: a macro expansion, an implied call),
+  `init`, `deinit`, `subscript` and `callAsFunction`; those keep their tier
+  unchecked and can be wrong, so read each before editing.
 - The `SessionStart` hook prints a cheap whole-project note: how many Swift
   files are newer than the store's newest write.
 
 **Warn, never act.** The plugin does not trigger builds on your behalf.
 
+## Clones and worktrees
+
+Each checkout is its own project to the index. A session answers from the
+index of the project it resolved (`CLAUDE_PROJECT_DIR`, or the `projectPath`
+passed): that checkout's DerivedData store and its local packages' stores.
+
+- A session started in a git worktree uses that worktree's own index once
+  Xcode (or sourcekit-lsp, for a package) has indexed it; until then it says
+  no index was found. It never borrows another checkout's index, because a
+  DerivedData folder records the workspace it belongs to.
+- A session started at the clone's root answers about the root's files, its
+  branch and lines, even while it edits a worktree, nested under the root or
+  not. `blast_radius` on a file in another checkout says so; pass that
+  checkout's `projectPath` to ask its own index.
+
 ## The lookup database
 
 IndexStoreDB builds a lookup database (LMDB) from each store, under
-`$TMPDIR/xcindex-db-<hash of the store's full path><readable tail>/v13/`.
+`xcindex-db-<hash of the store's full path><readable tail>/v13/` in the
+per-user temporary folder (`NSTemporaryDirectory()`, `/var/folders/…/T/`;
+on macOS it does not follow a changed `TMPDIR`), or in `XCINDEX_DB_DIR`
+when that is set.
 The hash keeps clones and worktrees of one project apart: their package
 stores all end in `.build/index-build/<triple>/debug/index/store`. Each
 server process works in a folder of its own, `p<pid>-<random>`, named after

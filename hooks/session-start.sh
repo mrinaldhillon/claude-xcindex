@@ -198,14 +198,16 @@ done <<< "$STALE_LIST"
 # `-f` as --file-system and prints filesystem stats instead of the date.
 INDEX_DATE=$(/usr/bin/stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$FRESH_REF" 2>/dev/null || echo "unknown")
 
-# Say only what the comparison shows. "Current" overclaimed: the index can still
-# answer from older units beside the fresh ones, and it has no entries for files
-# outside the Xcode build. Xcode re-indexes edited files on its own while the
-# project is open, so no build is prescribed.
+# Say only what the comparison shows; the server judges each file itself. Xcode
+# re-indexes edited files on its own while the project is open, so no build is
+# prescribed. The last sentence is ios-kit's rule (0.64.0) for when a word search
+# is also needed.
+RULE="For reading who uses a symbol, the answer is enough, and it names any file it has no unit for;"
+RULE="$RULE before a rename, a deletion or a signature change, also word-search the name."
 if (( STALE_COUNT == 0 )); then
     echo "[xcindex] Index for ${PROJECT_NAME}: no Swift file is newer than its last write (${INDEX_DATE})." \
-         "The xcindex MCP tools (find_symbol, find_references, ...) answer from it;" \
-         "it has no entries for files outside the Xcode build, such as a local package's tests."
+         "The xcindex MCP tools (find_symbol, find_references, ...) answer from it and the" \
+         "local packages' own stores. $RULE"
 else
     NAMES_JOINED=$(printf "%s, " "${STALE_FILES[@]}" | sed 's/, $//')
     ELLIPSIS=""
@@ -215,7 +217,7 @@ else
     echo "[xcindex] ${STALE_COUNT} Swift file(s) newer than the index for ${PROJECT_NAME}" \
          "(last written ${INDEX_DATE}): ${NAMES_JOINED}${ELLIPSIS}." \
          "Answers from the xcindex MCP tools may show those files' old lines until Xcode" \
-         "re-indexes them (it does so on its own while the project is open, or on a build)."
+         "re-indexes them (it does so on its own while the project is open, or on a build). $RULE"
 fi
 
 exit 0
