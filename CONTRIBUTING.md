@@ -20,6 +20,11 @@ make build-debug
 make test
 ```
 
+Run the Swift tests through `make test`, `make test_ci` or
+`scripts/swift-test.sh [swift test arguments]`: it puts the tests' fixture
+builds and index databases in one folder and removes it after the run.
+Plain `swift test` leaves them in the per-user temporary folder.
+
 `make help` lists all developer targets (`build`, `test`, `test_ci`,
 `lint`, `format`, `ci`, `release`). They wrap the dev scripts under
 `scripts/`.

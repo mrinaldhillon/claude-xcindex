@@ -114,7 +114,7 @@ run_fixture() {
     env_line=$(printf '%s\n' "$fetched" | tail -1)
     [[ "$env_line" == *_FIXTURE_DIR=* ]] || { echo "fetch-fixture.sh did not report a checkout."; return 1; }
     export "${env_line?}"
-    (cd service && swift test --filter "$suite")
+    scripts/swift-test.sh --filter "$suite"
     summary="$ROOT/tests/coverage/${name}-coverage-summary.json"
     python3 -I - "$summary" "$name" <<'PY'
 import json, sys

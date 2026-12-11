@@ -438,7 +438,7 @@ struct DerivedDataLocatorTests {
 // MARK: - Fixture helpers
 
 private func makeTempDir() throws -> URL {
-    let url = URL(fileURLWithPath: NSTemporaryDirectory())
+    let url = FixtureBuilder.temporaryRoot
         .appendingPathComponent("xcindex-dd-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url

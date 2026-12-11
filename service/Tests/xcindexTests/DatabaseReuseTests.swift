@@ -53,7 +53,7 @@ struct DatabaseReuseTests {
         let tail = "same-tail-same-tail-same-tail-same-tail"
         func build() throws -> Built {
             let package = try FixtureBuilder.copyCanaryPackage()
-            let scratch = URL(fileURLWithPath: NSTemporaryDirectory())
+            let scratch = FixtureBuilder.temporaryRoot
                 .appendingPathComponent("xcindex-\(UUID().uuidString)/\(tail)")
             let built = try FixtureBuilder.buildSPMIndex(
                 packagePath: package, sourceDir: package.appendingPathComponent("Sources/CanaryApp"),

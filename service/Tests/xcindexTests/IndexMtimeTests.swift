@@ -25,7 +25,7 @@ struct IndexMtimeTests {
     /// parents have to be set after the children they contain.
     private func makeStore(root: Date, v5: Date, units: Date) throws -> URL {
         let fm = FileManager.default
-        let storeRoot = URL(fileURLWithPath: NSTemporaryDirectory())
+        let storeRoot = FixtureBuilder.temporaryRoot
             .appendingPathComponent("xcindex-mtime-\(UUID().uuidString)")
         let unitsURL = storeRoot.appendingPathComponent("v5/units")
         try fm.createDirectory(at: unitsURL, withIntermediateDirectories: true)
@@ -69,7 +69,7 @@ struct IndexMtimeTests {
 
     @Test("a missing store is nil, so callers can say 'not found' rather than 1970")
     func missingStoreIsNil() {
-        let absent = NSTemporaryDirectory() + "/xcindex-absent-\(UUID().uuidString)"
+        let absent = FixtureBuilder.temporaryRoot.path + "/xcindex-absent-\(UUID().uuidString)"
         #expect(IndexQuerier.newestDirectoryWrite(inTreeAt: absent) == nil)
     }
 }

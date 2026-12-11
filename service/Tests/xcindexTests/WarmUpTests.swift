@@ -26,7 +26,7 @@ struct WarmUpTests {
 
     @Test("warmUp outside an Xcode project is a quiet no-op")
     func warmUpWithoutProject() async throws {
-        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+        let dir = FixtureBuilder.temporaryRoot
             .appendingPathComponent("xcindex-warm-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }

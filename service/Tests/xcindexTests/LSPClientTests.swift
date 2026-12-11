@@ -18,7 +18,7 @@ struct LSPClientTests {
     func discoveryEnvOverride() throws {
         // Write a tiny executable sentinel; discover() now enforces the
         // exec bit, so a plain source file won't do.
-        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+        let dir = FixtureBuilder.temporaryRoot
             .appendingPathComponent("xcindex-discover-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -45,7 +45,7 @@ struct LSPClientTests {
 
     @Test("discover() throws .binaryNotExecutable when the override points at a non-executable file")
     func discoveryEnvOverrideNotExecutable() throws {
-        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+        let dir = FixtureBuilder.temporaryRoot
             .appendingPathComponent("xcindex-discover-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -150,7 +150,7 @@ struct LSPClientTests {
     @Test("initialize timeout surfaces LSPClientError.initializeTimeout")
     func initializeTimeoutFromFake() async throws {
         let fake = try FakeLSPServer(mode: .initializeTimeout)
-        let workspaceRoot = URL(fileURLWithPath: NSTemporaryDirectory())
+        let workspaceRoot = FixtureBuilder.temporaryRoot
 
         do {
             _ = try await LSPClient.launch(
@@ -167,7 +167,7 @@ struct LSPClientTests {
     @Test("references() timeout surfaces LSPClientError.referencesTimeout")
     func referencesTimeoutFromFake() async throws {
         let fake = try FakeLSPServer(mode: .referencesTimeout)
-        let workspaceRoot = URL(fileURLWithPath: NSTemporaryDirectory())
+        let workspaceRoot = FixtureBuilder.temporaryRoot
 
         let client = try await LSPClient.launch(
             workspaceRoot: workspaceRoot,
@@ -191,7 +191,7 @@ struct LSPClientTests {
     @Test("references() protocol error surfaces LSPClientError.protocolError")
     func referencesProtocolErrorFromFake() async throws {
         let fake = try FakeLSPServer(mode: .referencesProtocolError)
-        let workspaceRoot = URL(fileURLWithPath: NSTemporaryDirectory())
+        let workspaceRoot = FixtureBuilder.temporaryRoot
 
         let client = try await LSPClient.launch(
             workspaceRoot: workspaceRoot,
@@ -219,7 +219,7 @@ struct LSPClientTests {
     @Test("references() on an unreadable path surfaces LSPClientError.fileReadFailed")
     func referencesFileReadFailedFromFake() async throws {
         let fake = try FakeLSPServer(mode: .initializeOnly)
-        let workspaceRoot = URL(fileURLWithPath: NSTemporaryDirectory())
+        let workspaceRoot = FixtureBuilder.temporaryRoot
 
         let client = try await LSPClient.launch(
             workspaceRoot: workspaceRoot,
@@ -248,7 +248,7 @@ struct LSPClientTests {
     @Test("references() after shutdown surfaces LSPClientError.notRunning")
     func referencesAfterShutdownFromFake() async throws {
         let fake = try FakeLSPServer(mode: .initializeOnly)
-        let workspaceRoot = URL(fileURLWithPath: NSTemporaryDirectory())
+        let workspaceRoot = FixtureBuilder.temporaryRoot
 
         let client = try await LSPClient.launch(
             workspaceRoot: workspaceRoot,
@@ -272,7 +272,7 @@ struct LSPClientTests {
     @Test("shutdown() is idempotent — a second call is a no-op")
     func shutdownIsIdempotent() async throws {
         let fake = try FakeLSPServer(mode: .initializeOnly)
-        let workspaceRoot = URL(fileURLWithPath: NSTemporaryDirectory())
+        let workspaceRoot = FixtureBuilder.temporaryRoot
 
         let client = try await LSPClient.launch(
             workspaceRoot: workspaceRoot,

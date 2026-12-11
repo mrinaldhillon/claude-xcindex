@@ -220,7 +220,7 @@ struct WorkspaceDiagnosticsTests {
     // MARK: helpers
 
     private func makeTempDir() throws -> URL {
-        let url = URL(fileURLWithPath: NSTemporaryDirectory())
+        let url = FixtureBuilder.temporaryRoot
             .appendingPathComponent("xcindex-wsdiag-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
