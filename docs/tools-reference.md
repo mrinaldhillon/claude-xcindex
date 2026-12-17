@@ -60,8 +60,9 @@ methods with the same base name on different types).
 ```
 
 The `usr` is the input for every other tool in this list. Symbols named
-exactly as asked come first. The answer stops at 100 symbols and says how many
-there are: a bare `init` matches every initializer of the project.
+exactly as asked come first, all of them. Of those a bare name matches by
+their labels, the answer shows the first 100 and says how many there are: a
+bare `init` matches every initializer of the project.
 
 ---
 

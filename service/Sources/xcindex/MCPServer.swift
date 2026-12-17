@@ -453,14 +453,20 @@ enum Dispatcher {
     private static let notFoundHint = "Check the spelling and the case, and that the project has been built. The index " +
         "leaves out what is declared inside a function (a nested function, a local variable): a word search finds those."
 
-    /// The answer of find_symbol, at most `symbolLimit` symbols long: a bare
-    /// name such as `init` can match more than a session can read.
+    /// The answer of find_symbol: every symbol named exactly `name`, as 2.2.6
+    /// gave them, then at most `symbolLimit` of those a bare name matched by
+    /// their labels: a bare `init` can match more than a session can read.
     static func symbolLines(_ symbols: [SymbolResult], name: String) -> [String] {
-        let shown = symbols.prefix(symbolLimit)
-        let cut = shown.count < symbols.count
-            ? " (showing first \(shown.count); a full name, such as '\(shown.last?.name ?? name)', narrows them)" : ""
+        let exact = symbols.filter { $0.name == name }
+        let byLabels = symbols.filter { $0.name != name }
+        let shownByLabels = byLabels.prefix(symbolLimit)
+        let cut = shownByLabels.count < byLabels.count
+            ? " (showing the \(exact.count) named exactly so and the first \(shownByLabels.count) of " +
+            "\(byLabels.count) with labels; a name with its labels, such as " +
+            "'\(shownByLabels.first?.name ?? name)', narrows them)"
+            : ""
         var lines = ["Found \(symbols.count) symbol(s) named '\(name)'\(cut):\n"]
-        for symbol in shown {
+        for symbol in exact + shownByLabels {
             lines.append("  Name: \(symbol.name)")
             lines.append("  USR:  \(symbol.usr)")
             lines.append("  Kind: \(symbol.kind)  Language: \(symbol.language)")

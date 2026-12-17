@@ -129,13 +129,22 @@ struct BareNameTests {
         #expect(cutToOne.first?.hasPrefix("3 symbols named 'a'") == true, "one symbol left after the cut is not the only one")
     }
 
-    @Test("find_symbol stops at its limit and says how many there are")
-    func findSymbolLimit() {
-        let symbols = (0 ..< 105).map {
-            SymbolResult(usr: "s:\($0)", name: "init(a\($0):)", kind: "constructor", language: "swift", definitionPath: nil, definitionLine: nil)
+    @Test("find_symbol gives every exact match, and cuts only those matched by labels")
+    func findSymbolLimit() async throws {
+        func symbol(_ n: Int, _ name: String) -> SymbolResult {
+            SymbolResult(usr: "s:\(name)\(n)", name: name, kind: "constructor", language: "swift", definitionPath: nil, definitionLine: nil)
         }
-        let lines = Dispatcher.symbolLines(symbols, name: "init")
-        #expect(lines.first == "Found 105 symbol(s) named 'init' (showing first 100; a full name, such as 'init(a99:)', narrows them):\n")
-        #expect(lines.filter { $0.contains("USR:") }.count == 100)
+        let exact = (0 ..< 105).map { symbol($0, "label") }
+        let all = Dispatcher.symbolLines(exact, name: "label")
+        #expect(all.first == "Found 105 symbol(s) named 'label':\n")
+        #expect(all.filter { $0.contains("USR:") }.count == 105)
+
+        let mixed = [symbol(0, "init"), symbol(1, "init")] + (0 ..< 105).map { symbol($0, "init(a\($0):)") }
+        let cut = Dispatcher.symbolLines(mixed, name: "init")
+        #expect(cut.first == "Found 107 symbol(s) named 'init' (showing the 2 named exactly so and the first 100 of 105 with labels; a name with its labels, such as 'init(a0:)', narrows them):\n")
+        #expect(cut.filter { $0.contains("USR:") }.count == 102)
+
+        let label = try await Self.call("find_symbol", "label")
+        #expect(label.hasPrefix("Found 101 symbol(s) named 'label':"))
     }
 }
