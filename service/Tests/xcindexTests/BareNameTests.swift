@@ -43,10 +43,13 @@ struct BareNameTests {
         return try FixtureBuilder.buildSPMIndex(packagePath: package, sourceDir: sources, reuseScratch: nil).storePath
     }
 
-    static func call(_ tool: String, _ name: String) async throws -> String {
-        try await StalenessTests.text(Dispatcher.handle(
+    static func call(_ tool: String, _ name: String, maxResults: Int? = nil) async throws -> String {
+        let storePath = try store.get()
+        var arguments: [String: Value] = ["symbolName": .string(name), "indexStorePath": .string(storePath)]
+        arguments["maxResults"] = maxResults.map { .int($0) }
+        return try await StalenessTests.text(Dispatcher.handle(
             name: tool,
-            arguments: ["symbolName": .string(name), "indexStorePath": .string(store.get())],
+            arguments: arguments,
             processor: RequestProcessor()
         ))
     }
@@ -84,6 +87,15 @@ struct BareNameTests {
             let text = try await Self.call(tool, name)
             #expect(text.hasPrefix("No "))
             #expect(text.contains("declared inside a function"))
+            #expect(text.contains("by its selector ('save:completion:')"))
+        }
+    }
+
+    @Test("maxResults below 1 shows one row instead of stopping the server")
+    func maxResultsBelowOne() async throws {
+        for limit in [0, -1] {
+            let text = try await Self.call("find_references", "items(above:)", maxResults: limit)
+            #expect(text.hasPrefix("Found 2 reference(s) for 'items(above:)' (showing first 1):"))
         }
     }
 
@@ -131,8 +143,8 @@ struct BareNameTests {
 
     @Test("find_symbol gives every exact match, and cuts only those matched by labels")
     func findSymbolLimit() async throws {
-        func symbol(_ n: Int, _ name: String) -> SymbolResult {
-            SymbolResult(usr: "s:\(name)\(n)", name: name, kind: "constructor", language: "swift", definitionPath: nil, definitionLine: nil)
+        func symbol(_ index: Int, _ name: String) -> SymbolResult {
+            SymbolResult(usr: "s:\(name)\(index)", name: name, kind: "constructor", language: "swift", definitionPath: nil, definitionLine: nil)
         }
         let exact = (0 ..< 105).map { symbol($0, "label") }
         let all = Dispatcher.symbolLines(exact, name: "label")

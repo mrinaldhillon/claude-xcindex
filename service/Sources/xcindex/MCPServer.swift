@@ -314,7 +314,7 @@ enum Dispatcher {
         guard usr != nil || symbolName != nil else {
             return error("find_references requires 'symbolName' or 'usr'")
         }
-        let maxResults = args["maxResults"]?.intValue ?? 100
+        let maxResults = max(1, args["maxResults"]?.intValue ?? 100)
         let req = Request(
             op: "findRefs",
             projectPath: args["projectPath"]?.stringValue,
@@ -437,21 +437,12 @@ enum Dispatcher {
         return .init(content: [text(lines.joined(separator: "\n"))])
     }
 
-    /// The SDK's functions a bare name matched by their labels and left out,
-    /// and how to ask for one.
-    static func sdkNote(_ leftOut: SDKFunctionsLeftOut?, name: String) -> String? {
-        guard let leftOut else { return nil }
-        let count = leftOut.count
-        let subject = count == 1 ? "function of the SDK named '\(name)' is" : "functions of the SDK named '\(name)' are"
-        return "\(count) \(subject) left out. Ask for \(count == 1 ? "it" : "one") with its labels, " +
-            "such as '\(leftOut.example)'."
-    }
-
     private static let symbolLimit = 100
 
     /// What an empty answer to a name can mean.
     private static let notFoundHint = "Check the spelling and the case, and that the project has been built. The index " +
-        "leaves out what is declared inside a function (a nested function, a local variable): a word search finds those."
+        "leaves out what is declared inside a function (a nested function, a local variable): a word search finds those. " +
+        "An Objective-C method is named by its selector ('save:completion:')."
 
     /// The answer of find_symbol: every symbol named exactly `name`, as 2.2.6
     /// gave them, then at most `symbolLimit` of those a bare name matched by
@@ -567,6 +558,20 @@ enum Dispatcher {
             lines.append("\n⚠️  \(note)")
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
+    }
+}
+
+// MARK: - Notes on a name's answer
+
+extension Dispatcher {
+    /// The SDK's functions a bare name matched by their labels and left out,
+    /// and how to ask for one.
+    static func sdkNote(_ leftOut: SDKFunctionsLeftOut?, name: String) -> String? {
+        guard let leftOut else { return nil }
+        let count = leftOut.count
+        let subject = count == 1 ? "function of the SDK named '\(name)' is" : "functions of the SDK named '\(name)' are"
+        return "\(count) \(subject) left out. Ask for \(count == 1 ? "it" : "one") with its labels, " +
+            "such as '\(leftOut.example)'."
     }
 }
 

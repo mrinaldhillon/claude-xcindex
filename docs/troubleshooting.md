@@ -73,7 +73,8 @@ nested function, a local variable. No name finds those; a word search does.
 
 The index stores a function with its argument labels (`fetchUser(id:)`). Its
 bare name (`fetchUser`) finds it whatever the labels, but the beginning of a
-name (`fetch`) finds nothing.
+name (`fetch`) finds nothing. An Objective-C method is named by its selector
+(`save:completion:`); the first part of a selector (`save`) does not find it.
 
 ## `find_conformances` shows no results for a Swift protocol
 
