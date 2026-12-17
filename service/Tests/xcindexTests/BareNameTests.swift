@@ -29,6 +29,14 @@ struct BareNameTests {
         }
 
         """.write(to: sources.appendingPathComponent("Shelf.swift"), atomically: true, encoding: .utf8)
+        try """
+        struct Pages {
+            var list: [Int] = []
+            mutating func append(page: Int) { list.append(page) }
+            mutating func restock() { append(page: 1) }
+        }
+
+        """.write(to: sources.appendingPathComponent("Pages.swift"), atomically: true, encoding: .utf8)
         // 101 functions called `crowd`, and 101 properties called `label`.
         try (0 ... 100).map { "func crowd(a\($0): Int) {}\nstruct Tag\($0) { let label = \($0) }\n" }.joined()
             .write(to: sources.appendingPathComponent("Crowd.swift"), atomically: true, encoding: .utf8)
@@ -79,16 +87,31 @@ struct BareNameTests {
         }
     }
 
-    @Test("find_references declines a bare name of more than 100 functions, and no name it answered before")
-    func tooManyFunctions() async throws {
-        // On a real project a bare `init` meant 16,015 references and 53 seconds.
+    @Test("a bare name adds the project's functions, never the SDK's, and says what it left out")
+    func sdkLeftOut() async throws {
+        let append = try await Self.call("find_references", "append")
+        #expect(append.hasPrefix("Found 2 reference(s) for 'append(page:)':"))
+        #expect(!append.contains("s:Sa6append"), "Array.append is the SDK's")
+        // The fixture's index holds the SDK's modules too: every `append` of the
+        // SDK is counted, not only Array's that the fixture calls.
+        #expect(append.contains(" functions of the SDK named 'append' are left out. Ask for one with its labels, such as 'append(_:)'."))
+        let full = try await Self.call("find_references", "append(_:)")
+        #expect(full.hasPrefix("Found 1 reference(s) for 'append(_:)':"), "a full name still finds the SDK's")
+        let sorted = try await Self.call("find_references", "sorted")
+        #expect(sorted.hasPrefix("No references found for 'sorted'."))
+        #expect(sorted.contains("such as 'sorted()'"))
+        let symbol = try await Self.call("find_symbol", "append")
+        #expect(symbol.hasPrefix("Found 1 symbol(s) named 'append':"))
+        #expect(symbol.contains("such as 'append(_:)'"))
+    }
+
+    @Test("a bare name of more than 100 of the project's functions is answered")
+    func manyFunctions() async throws {
+        // On a real project a bare `init` meant 16,015 references and 53 seconds,
+        // nearly all of them the SDK's; the project's own 599 took 3.9 seconds.
         let crowd = try await Self.call("find_references", "crowd")
-        #expect(crowd.hasPrefix("101 functions are named 'crowd', too many to give the references of."))
-        #expect(!crowd.contains("Crowd.swift"))
-        let one = try await Self.call("find_references", "crowd(a7:)")
-        #expect(one.hasPrefix("Found 1 reference(s) for 'crowd(a7:)'"))
-        let label = try await Self.call("find_references", "label")
-        #expect(label.hasPrefix("101 symbols named 'label'; pass usr for one."))
+        #expect(crowd.hasPrefix("101 symbols named 'crowd'; pass usr for one. (showing first 100 of 101 references)"))
+        #expect(crowd.contains("1 symbol has no row shown."))
     }
 
     @Test("symbols and rows are counted before the rows are cut")

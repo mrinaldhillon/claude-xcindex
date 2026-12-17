@@ -100,7 +100,8 @@ private enum ToolDefinitions {
         description: "Find the occurrences of a Swift/ObjC symbol in Xcode's index (and a local package's " +
             "own), each with file+line+column+role. Pass usr (from find_symbol) for exactly one " +
             "symbol. A symbolName matches every symbol with that name, in any type or module, and a " +
-            "function by its bare name whatever its labels; the answer groups the rows by symbol, " +
+            "function of the project by its bare name whatever its labels (the SDK's by its full name); " +
+            "the answer groups the rows by symbol, " +
             "saying how many there are. The answer also names files " +
             "the index has no unit for that mention the name. For reading who uses a symbol, the answer " +
             "is enough; before a rename, a deletion or a signature change, also word-search the name.",
@@ -111,8 +112,9 @@ private enum ToolDefinitions {
                 ),
                 "symbolName": Schema.string(
                     "Name of the symbol (e.g. 'UserService', 'fetchUser', 'fetchUser(id:)'). Case-sensitive. " +
-                        "A bare name matches every symbol of that name and the functions with any labels; " +
-                        "with labels, only that function. Use the declaration name, not a qualified path."
+                        "A bare name matches every symbol of that name and the project's functions with any " +
+                        "labels (the SDK's by their full name); with labels, only that function. Use the " +
+                        "declaration name, not a qualified path."
                 ),
                 "projectPath": Schema.projectParams["projectPath"]!,
                 "indexStorePath": Schema.projectParams["indexStorePath"]!,
@@ -130,8 +132,9 @@ private enum ToolDefinitions {
         description: "Look up a symbol by name and return its kind, language, USR, and definition location. " +
             "Use this BEFORE find_references or find_definition to disambiguate " +
             "overloaded names (e.g. multiple types named 'Delegate' in different modules). " +
-            "Returns one result per distinct symbol of that name; a bare name also matches the functions " +
-            "and enum cases stored with labels ('fetchUser' finds 'fetchUser(id:)').",
+            "Returns one result per distinct symbol of that name; a bare name also matches the project's " +
+            "functions and enum cases stored with labels ('fetchUser' finds 'fetchUser(id:)'), and says how " +
+            "many of the SDK's it left out.",
         inputSchema: Schema.object(
             properties: [
                 "symbolName": Schema.string(
@@ -326,22 +329,18 @@ enum Dispatcher {
 
         let occurrences = resp.occurrences ?? []
         let name = symbolName ?? occurrences.first?.symbolName ?? usr ?? ""
-        if let count = resp.tooManyFunctions {
-            return .init(content: [text(
-                "\(count) functions are named '\(name)', too many to give the references of. " +
-                    "Pass the name with its labels, or the usr of one from find_symbol."
-            )])
-        }
-
         var lines: [String] = []
         if occurrences.isEmpty {
             lines.append("No references found for '\(name)'. \(notFoundHint)")
-            if let note = uncoveredNote(resp) {
+            for note in [sdkNote(resp.sdkFunctionsLeftOut, name: name), uncoveredNote(resp)].compactMap({ $0 }) {
                 lines.append("\n⚠️  \(note)")
             }
         } else {
             lines = referenceLines(occurrences, limit: maxResults, name: name, symbols: resp.symbols ?? [])
-            for note in [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].compactMap({ $0 }) {
+            let notes = [
+                sdkNote(resp.sdkFunctionsLeftOut, name: name), staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)
+            ]
+            for note in notes.compactMap({ $0 }) {
                 lines.append("\n⚠️  \(note)")
             }
             if occurrences.count > maxResults {
@@ -429,11 +428,23 @@ enum Dispatcher {
         }
 
         let symbols = resp.symbols ?? []
-        if symbols.isEmpty {
-            return .init(content: [text("No symbols found for '\(symbolName)'. \(notFoundHint)")])
+        var lines = symbols.isEmpty
+            ? ["No symbols found for '\(symbolName)'. \(notFoundHint)"]
+            : symbolLines(symbols, name: symbolName)
+        if let note = sdkNote(resp.sdkFunctionsLeftOut, name: symbolName) {
+            lines.append("⚠️  \(note)")
         }
+        return .init(content: [text(lines.joined(separator: "\n"))])
+    }
 
-        return .init(content: [text(symbolLines(symbols, name: symbolName).joined(separator: "\n"))])
+    /// The SDK's functions a bare name matched by their labels and left out,
+    /// and how to ask for one.
+    static func sdkNote(_ leftOut: SDKFunctionsLeftOut?, name: String) -> String? {
+        guard let leftOut else { return nil }
+        let count = leftOut.count
+        let subject = count == 1 ? "function of the SDK named '\(name)' is" : "functions of the SDK named '\(name)' are"
+        return "\(count) \(subject) left out. Ask for \(count == 1 ? "it" : "one") with its labels, " +
+            "such as '\(leftOut.example)'."
     }
 
     private static let symbolLimit = 100

@@ -46,11 +46,6 @@ actor RequestProcessor {
 
     // MARK: - findRefs
 
-    /// A bare name matching more of the project's functions than this gets no
-    /// references: a bare `init` on a real project meant 16,015 of them, and 53
-    /// seconds in which nothing else was answered.
-    static let bareNameLimit = 100
-
     private func handleFindRefs(_ request: Request) async -> Response {
         let usr = request.usr.flatMap { $0.isEmpty ? nil : $0 }
         let symbolName = request.symbolName.flatMap { $0.isEmpty ? nil : $0 }
@@ -59,14 +54,11 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            let asked = usr.map { (all: [$0], byLabels: 0) } ?? querier.usrs(asked: symbolName ?? "")
-            guard asked.byLabels <= Self.bareNameLimit else {
-                var declined = Response(occurrences: [])
-                declined.tooManyFunctions = asked.byLabels
-                return declined
-            }
+            let asked: (all: Set<String>, sdkLeftOut: SDKFunctionsLeftOut?) =
+                usr.map { ([$0], nil) } ?? querier.usrs(asked: symbolName ?? "")
             let occurrences = querier.findRefs(usrs: asked.all)
             var found = Self.naming(stale: querier, Response(occurrences: occurrences))
+            found.sdkFunctionsLeftOut = asked.sdkLeftOut
             // Name each symbol in the answer, so rows of same-named symbols
             // can be told apart.
             found.symbols = Set(occurrences.map(\.usr)).sorted().compactMap { querier.symbolSummary(usr: $0) }
@@ -86,7 +78,10 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            return Response(symbols: querier.findSymbol(symbolName: symbolName))
+            let answer = querier.findSymbolAnswer(symbolName: symbolName)
+            var response = Response(symbols: answer.symbols)
+            response.sdkFunctionsLeftOut = answer.sdkLeftOut
+            return response
         } catch {
             return Response(error: error.localizedDescription)
         }

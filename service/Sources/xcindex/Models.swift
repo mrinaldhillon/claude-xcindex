@@ -44,6 +44,16 @@ struct Request: Codable {
     }
 }
 
+/// The SDK's functions and enum cases a bare name matches by their labels
+/// (`append` matching Array's `append(_:)`), which an answer leaves out: they
+/// are not the project's code, and a common name has thousands of uses.
+struct SDKFunctionsLeftOut: Codable, Equatable {
+    /// How many there are (distinct USRs).
+    let count: Int
+    /// The smallest of their names, for asking about one by its labels.
+    let example: String
+}
+
 struct SymbolResult: Codable {
     let usr: String
     let name: String
@@ -97,9 +107,8 @@ struct Response: Codable {
     var status: StatusResult?
     var blastRadius: BlastRadiusResult?
     var renamePlan: RenamePlan?
-    /// How many functions the bare name asked about matches, when they are too
-    /// many to give the references of (`RequestProcessor.bareNameLimit`).
-    var tooManyFunctions: Int?
+    /// The SDK's functions a bare name matched by their labels and left out.
+    var sdkFunctionsLeftOut: SDKFunctionsLeftOut?
     /// Files named in this answer that changed after the index last read them.
     var staleFiles: [String]?
     /// The `staleFiles` that only a package's own build re-indexes; the rest

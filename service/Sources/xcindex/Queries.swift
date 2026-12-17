@@ -56,18 +56,26 @@ final class IndexQuerier {
     }
 
     /// Definitions and declarations of the symbols `name` asks for: those
-    /// named exactly so and, for a bare name, also the functions and enum cases
-    /// whose name is `name` before its labels. The index stores a function
-    /// labels included (`items(above:)`, `items()`), so an exact match alone
-    /// misses it, or finds a property `items` and hides it.
-    private func canonicalOccurrences(asked name: String) -> [SymbolOccurrence] {
+    /// named exactly so, the SDK's included, and, for a bare name, also the
+    /// project's own functions and enum cases whose name is `name` before its
+    /// labels. The index stores a function labels included (`items(above:)`,
+    /// `items()`), so an exact match alone misses it, or finds a property
+    /// `items` and hides it. The SDK's functions of that name are left out and
+    /// counted: on a real project a bare `init` matched 10,288 symbols, 599 of
+    /// them the project's, and their 16,015 uses took 53 seconds to gather.
+    private func canonicalOccurrences(asked name: String)
+        -> (found: [SymbolOccurrence], sdkLeftOut: SDKFunctionsLeftOut?) {
         let exact = stores.flatMap { $0.db.canonicalOccurrences(ofName: name) }
-        guard !name.contains("(") else { return exact }
-        return exact + stores.flatMap {
+        guard !name.contains("(") else { return (exact, nil) }
+        let byLabels = stores.flatMap {
             $0.db.canonicalOccurrences(
                 containing: name + "(", anchorStart: true, anchorEnd: false, subsequence: false, ignoreCase: false
             )
         }
+        let sdk = byLabels.filter(\.location.isSystem)
+        let sdkNames = Dictionary(sdk.map { ($0.symbol.usr, $0.symbol.name) }, uniquingKeysWith: { first, _ in first })
+        let leftOut = sdkNames.values.min().map { SDKFunctionsLeftOut(count: sdkNames.count, example: $0) }
+        return (exact + byLabels.filter { !$0.location.isSystem }, leftOut)
     }
 
     /// Symbols occurring in a file, each once, across stores.
@@ -84,12 +92,10 @@ final class IndexQuerier {
         findRefs(usrs: usrs(asked: symbolName).all)
     }
 
-    /// The USRs `symbolName` asks for, and how many of them are the project's
-    /// own functions and enum cases that a bare name matches by its labels.
-    func usrs(asked symbolName: String) -> (all: Set<String>, byLabels: Int) {
+    /// The USRs `symbolName` asks for, and the SDK's functions it left out.
+    func usrs(asked symbolName: String) -> (all: Set<String>, sdkLeftOut: SDKFunctionsLeftOut?) {
         let asked = canonicalOccurrences(asked: symbolName)
-        let byLabels = asked.filter { $0.symbol.name != symbolName && !$0.location.isSystem }
-        return (Set(asked.map(\.symbol.usr)), Set(byLabels.map(\.symbol.usr)).count)
+        return (Set(asked.found.map(\.symbol.usr)), asked.sdkLeftOut)
     }
 
     /// All occurrences of the symbols `usrs`.
@@ -152,10 +158,16 @@ final class IndexQuerier {
     /// with kind, language, and definition location — the disambiguation step
     /// before findRefs/findDefinition. Those named exactly so come first.
     func findSymbol(symbolName: String) -> [SymbolResult] {
+        findSymbolAnswer(symbolName: symbolName).symbols
+    }
+
+    /// `findSymbol`, with the SDK's functions the bare name left out.
+    func findSymbolAnswer(symbolName: String) -> (symbols: [SymbolResult], sdkLeftOut: SDKFunctionsLeftOut?) {
         var seen = Set<String>()
         var results: [SymbolResult] = []
 
-        for occ in canonicalOccurrences(asked: symbolName) {
+        let asked = canonicalOccurrences(asked: symbolName)
+        for occ in asked.found {
             guard seen.insert(occ.symbol.usr).inserted, !occ.location.isSystem else { continue }
             results.append(SymbolResult(
                 usr: occ.symbol.usr,
@@ -167,9 +179,10 @@ final class IndexQuerier {
             ))
         }
 
-        return results.sorted {
+        let sorted = results.sorted {
             ($0.name == symbolName ? 0 : 1, $0.usr) < ($1.name == symbolName ? 0 : 1, $1.usr)
         }
+        return (sorted, asked.sdkLeftOut)
     }
 
     // MARK: - findDefinition
