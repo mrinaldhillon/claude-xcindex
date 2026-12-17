@@ -97,6 +97,9 @@ struct Response: Codable {
     var status: StatusResult?
     var blastRadius: BlastRadiusResult?
     var renamePlan: RenamePlan?
+    /// How many functions the bare name asked about matches, when they are too
+    /// many to give the references of (`RequestProcessor.bareNameLimit`).
+    var tooManyFunctions: Int?
     /// Files named in this answer that changed after the index last read them.
     var staleFiles: [String]?
     /// The `staleFiles` that only a package's own build re-indexes; the rest

@@ -1,0 +1,118 @@
+import Foundation
+import MCP
+import Testing
+@testable import xcindex
+
+/// A function asked by its bare name (#26). The index stores `items(above:)`,
+/// labels included, so an exact match on `items` finds a property of that name
+/// and leaves the functions out, or finds nothing at all.
+@Suite("Bare names", .serialized)
+struct BareNameTests {
+    /// The canary package with one more file, built once for the suite. Its
+    /// scratch goes with the test run's (scripts/swift-test.sh).
+    static let store = Result {
+        let package = try FixtureBuilder.copyCanaryPackage()
+        let sources = package.appendingPathComponent("Sources/CanaryApp")
+        try """
+        struct Shelf {
+            var items: [Int] = []
+            func items(above floor: Int) -> [Int] { items.filter { $0 > floor } }
+            func items(below ceiling: Int) -> [Int] { items.filter { $0 < ceiling } }
+            func itemsInOrder() -> [Int] { items.sorted() }
+        }
+
+        enum Outline { case circle(radius: Int) }
+
+        func stocked(_ shelf: Shelf) -> Int {
+            func tally() -> Int { shelf.items(above: 1).count }
+            return tally()
+        }
+
+        """.write(to: sources.appendingPathComponent("Shelf.swift"), atomically: true, encoding: .utf8)
+        // 101 functions called `crowd`, and 101 properties called `label`.
+        try (0 ... 100).map { "func crowd(a\($0): Int) {}\nstruct Tag\($0) { let label = \($0) }\n" }.joined()
+            .write(to: sources.appendingPathComponent("Crowd.swift"), atomically: true, encoding: .utf8)
+        return try FixtureBuilder.buildSPMIndex(packagePath: package, sourceDir: sources, reuseScratch: nil).storePath
+    }
+
+    static func call(_ tool: String, _ name: String) async throws -> String {
+        try await StalenessTests.text(Dispatcher.handle(
+            name: tool,
+            arguments: ["symbolName": .string(name), "indexStorePath": .string(store.get())],
+            processor: RequestProcessor()
+        ))
+    }
+
+    @Test("find_symbol by a bare name gives the property and every function of that name, each by its own name")
+    func findSymbolByBareName() async throws {
+        let items = try await Self.call("find_symbol", "items")
+        #expect(items.hasPrefix("Found 3 symbol(s) named 'items':"))
+        let names = items.split(separator: "\n").filter { $0.contains("Name:") }
+            .map { $0.replacingOccurrences(of: "Name:", with: "").trimmingCharacters(in: .whitespaces) }
+        #expect(names.first == "items", "the exact match comes first")
+        #expect(Set(names) == ["items", "items(above:)", "items(below:)"])
+
+        let circle = try await Self.call("find_symbol", "circle")
+        #expect(circle.contains("circle(radius:)"), "an enum case with values is stored with its labels too")
+
+        let full = try await Self.call("find_symbol", "items(above:)")
+        #expect(full.hasPrefix("Found 1 symbol(s) named 'items(above:)':"))
+    }
+
+    @Test("find_references by a bare name groups the functions' uses beside the property's")
+    func findReferencesByBareName() async throws {
+        let items = try await Self.call("find_references", "items")
+        #expect(items.hasPrefix("3 symbols named 'items'; pass usr for one."))
+        #expect(items.contains("instanceMethod items(above:)  "))
+        #expect(items.contains("/Shelf.swift:11:"), "the call of items(above:)")
+
+        let one = try await Self.call("find_references", "fetchUser")
+        #expect(one.hasPrefix("Found 3 reference(s) for 'fetchUser(id:)':"), "one symbol is named in full")
+    }
+
+    @Test("an empty answer names what the index leaves out, and a name's beginning matches nothing")
+    func emptyAnswer() async throws {
+        for (tool, name) in [("find_symbol", "tally"), ("find_references", "tally"), ("find_symbol", "fetch")] {
+            let text = try await Self.call(tool, name)
+            #expect(text.hasPrefix("No "))
+            #expect(text.contains("declared inside a function"))
+        }
+    }
+
+    @Test("find_references declines a bare name of more than 100 functions, and no name it answered before")
+    func tooManyFunctions() async throws {
+        // On a real project a bare `init` meant 16,015 references and 53 seconds.
+        let crowd = try await Self.call("find_references", "crowd")
+        #expect(crowd.hasPrefix("101 functions are named 'crowd', too many to give the references of."))
+        #expect(!crowd.contains("Crowd.swift"))
+        let one = try await Self.call("find_references", "crowd(a7:)")
+        #expect(one.hasPrefix("Found 1 reference(s) for 'crowd(a7:)'"))
+        let label = try await Self.call("find_references", "label")
+        #expect(label.hasPrefix("101 symbols named 'label'; pass usr for one."))
+    }
+
+    @Test("symbols and rows are counted before the rows are cut")
+    func countsBeforeTheCut() {
+        func row(_ usr: String, _ name: String, _ line: Int) -> OccurrenceResult {
+            OccurrenceResult(usr: usr, symbolName: name, path: "/p/A.swift", line: line, column: 1, roles: ["call"])
+        }
+        let rows = [row("s:1", "a", 1), row("s:1", "a", 2), row("s:2", "a(b:)", 3), row("s:2", "a(b:)", 4), row("s:3", "a(c:)", 5)]
+        let lines = Dispatcher.referenceLines(rows, limit: 3, name: "a", symbols: [])
+        #expect(lines.first == "3 symbols named 'a'; pass usr for one. (showing first 3 of 5 references)")
+        #expect(lines.contains { $0.contains("a(b:)") && $0.hasSuffix("— 1 of 2 reference(s):") })
+        #expect(lines.contains("1 symbol has no row shown. Raise maxResults, or pass the usr of one from find_symbol."))
+
+        let cutToOne = Dispatcher.referenceLines(rows, limit: 2, name: "a", symbols: [])
+        #expect(cutToOne.first?.hasPrefix("3 symbols named 'a'") == true, "one symbol left after the cut is not the only one")
+    }
+
+    @Test("find_symbol stops at its limit and says how many there are")
+    func findSymbolLimit() {
+        let symbols = (0 ..< 105).map {
+            SymbolResult(usr: "s:\($0)", name: "init(a\($0):)", kind: "constructor", language: "swift", definitionPath: nil, definitionLine: nil)
+        }
+        let lines = Dispatcher.symbolLines(symbols, name: "init")
+        #expect(lines.first == "Found 105 symbol(s) named 'init' (showing first 100; a full name, such as 'init(a99:)', narrows them):\n")
+        #expect(lines.filter { $0.contains("USR:") }.count == 100)
+    }
+}

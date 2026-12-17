@@ -66,15 +66,14 @@ reads this preference automatically, so no configuration is needed.
 If it's still not found, run `/xcindex-status` and it will report the
 exact path it looked in.
 
-## `find_symbol` returns results but `find_references` returns `[]`
+## A function in the source is not found
 
-IndexStoreDB stores Swift method names with their argument labels baked
-in — `fetchUser(id:)` rather than `fetchUser`. An exact-name query with
-the bare name will miss.
+The compiler leaves out of the index what is declared inside a function: a
+nested function, a local variable. No name finds those; a word search does.
 
-**Fix:** pass the full signature (`fetchUser(id:)`). Claude's skills
-usually handle this automatically when you phrase a request
-naturally ("where is `fetchUser` called?").
+The index stores a function with its argument labels (`fetchUser(id:)`). Its
+bare name (`fetchUser`) finds it whatever the labels, but the beginning of a
+name (`fetch`) finds nothing.
 
 ## `find_conformances` shows no results for a Swift protocol
 

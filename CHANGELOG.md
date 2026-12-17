@@ -10,6 +10,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- A function is found by its bare name (#26). The index stores it with its
+  labels (`fetchUser(id:)`), and `find_symbol` and `find_references` matched
+  the exact name only: `fetchUser` found nothing or, where a property had the
+  name, gave the property alone and did not say that functions were left out.
+  A bare name now also matches the functions and enum cases of that name,
+  whatever their labels. `find_references` declines one that matches more than
+  100 of the project's functions, such as `init`.
+- `find_references` counts the symbols and references of a name before it cuts
+  the rows to `maxResults`, and says when a symbol has no row shown. It counted
+  the rows shown.
+
+### Changed
+- `find_symbol` prints each symbol's own name, puts those named exactly as
+  asked first, and stops at 100, saying how many there are. `find_references`
+  prints the name in each symbol's heading.
+- An empty answer says that the index leaves out what is declared inside a
+  function.
+
 From the feedback on mrinaldhillon/ios-kit#53 and ios-kit 0.64.2, whose
 language server now indexes local packages for the iPhone beside the older
 Mac store.

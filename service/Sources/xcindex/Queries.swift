@@ -55,8 +55,19 @@ final class IndexQuerier {
         stores.flatMap { $0.db.occurrences(relatedToUSR: usr, roles: roles) }
     }
 
-    private func canonicalOccurrences(ofName name: String) -> [SymbolOccurrence] {
-        stores.flatMap { $0.db.canonicalOccurrences(ofName: name) }
+    /// Definitions and declarations of the symbols `name` asks for: those
+    /// named exactly so and, for a bare name, also the functions and enum cases
+    /// whose name is `name` before its labels. The index stores a function
+    /// labels included (`items(above:)`, `items()`), so an exact match alone
+    /// misses it, or finds a property `items` and hides it.
+    private func canonicalOccurrences(asked name: String) -> [SymbolOccurrence] {
+        let exact = stores.flatMap { $0.db.canonicalOccurrences(ofName: name) }
+        guard !name.contains("(") else { return exact }
+        return exact + stores.flatMap {
+            $0.db.canonicalOccurrences(
+                containing: name + "(", anchorStart: true, anchorEnd: false, subsequence: false, ignoreCase: false
+            )
+        }
     }
 
     /// Symbols occurring in a file, each once, across stores.
@@ -67,20 +78,22 @@ final class IndexQuerier {
 
     // MARK: - findRefs
 
-    /// All occurrences of a symbol by name, deduplicated and sorted by
-    /// file+line. Exact-name canonical lookup is the fast path; the
-    /// substring scan is a fallback for operators or partial names, where
-    /// `canonicalOccurrences(ofName:)` returns nothing.
+    /// All occurrences of the symbols `symbolName` asks for (see
+    /// `canonicalOccurrences(asked:)`), deduplicated and sorted by file+line.
     func findRefs(symbolName: String) -> [OccurrenceResult] {
-        findRefs(usrs: usrs(named: symbolName))
+        findRefs(usrs: usrs(asked: symbolName).all)
     }
 
-    /// All occurrences of the one symbol `usr`.
-    func findRefs(usr: String) -> [OccurrenceResult] {
-        findRefs(usrs: [usr])
+    /// The USRs `symbolName` asks for, and how many of them are the project's
+    /// own functions and enum cases that a bare name matches by its labels.
+    func usrs(asked symbolName: String) -> (all: Set<String>, byLabels: Int) {
+        let asked = canonicalOccurrences(asked: symbolName)
+        let byLabels = asked.filter { $0.symbol.name != symbolName && !$0.location.isSystem }
+        return (Set(asked.map(\.symbol.usr)), Set(byLabels.map(\.symbol.usr)).count)
     }
 
-    private func findRefs(usrs: Set<String>) -> [OccurrenceResult] {
+    /// All occurrences of the symbols `usrs`.
+    func findRefs(usrs: Set<String>) -> [OccurrenceResult] {
         var seen = Set<String>()
         var results: [OccurrenceResult] = []
 
@@ -115,27 +128,6 @@ final class IndexQuerier {
         }
     }
 
-    /// USRs of the symbols named exactly `symbolName`, from every store.
-    private func usrs(named symbolName: String) -> Set<String> {
-        var usrs = Set(canonicalOccurrences(ofName: symbolName).map(\.symbol.usr))
-        guard usrs.isEmpty else { return usrs }
-        for store in stores {
-            store.db.forEachCanonicalSymbolOccurrence(
-                containing: symbolName,
-                anchorStart: false,
-                anchorEnd: false,
-                subsequence: false,
-                ignoreCase: false
-            ) { occ in
-                if occ.symbol.name == symbolName {
-                    usrs.insert(occ.symbol.usr)
-                }
-                return true // IndexStoreDB iterates while the closure returns true
-            }
-        }
-        return usrs
-    }
-
     /// Kind, language and definition site of the symbol `usr`, for naming it
     /// in an answer that holds several symbols.
     func symbolSummary(usr: String) -> SymbolResult? {
@@ -156,14 +148,14 @@ final class IndexQuerier {
 
     // MARK: - findSymbol
 
-    /// Candidate symbols matching `symbolName` with kind, language, and
-    /// definition location — the disambiguation step before findRefs/findDefinition.
+    /// The symbols `symbolName` asks for (see `canonicalOccurrences(asked:)`)
+    /// with kind, language, and definition location — the disambiguation step
+    /// before findRefs/findDefinition. Those named exactly so come first.
     func findSymbol(symbolName: String) -> [SymbolResult] {
         var seen = Set<String>()
         var results: [SymbolResult] = []
 
-        let canonical = canonicalOccurrences(ofName: symbolName)
-        for occ in canonical {
+        for occ in canonicalOccurrences(asked: symbolName) {
             guard seen.insert(occ.symbol.usr).inserted, !occ.location.isSystem else { continue }
             results.append(SymbolResult(
                 usr: occ.symbol.usr,
@@ -175,7 +167,9 @@ final class IndexQuerier {
             ))
         }
 
-        return results.sorted { $0.usr < $1.usr }
+        return results.sorted {
+            ($0.name == symbolName ? 0 : 1, $0.usr) < ($1.name == symbolName ? 0 : 1, $1.usr)
+        }
     }
 
     // MARK: - findDefinition
