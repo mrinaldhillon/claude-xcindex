@@ -43,11 +43,11 @@ Mac store.
   name, gave the property alone and did not say that functions were left out.
   A bare name now also matches the project's functions and enum cases of that
   name, whatever their labels. The SDK's functions of that name are left out,
-  and the answer says how many and names one to ask for by its full name
-  (`append(_:)`): a bare `init` matched 10,288 symbols on a real project, 599
-  of them the project's, whose uses took 53 seconds to gather and crowded the
-  project's own out of the rows shown. Exact matches answer as before, the
-  SDK's included.
+  and the answer says how many and names one: `find_references` answers their
+  uses by its full name (`append(_:)`). A bare `init` matched 10,288 symbols on
+  a real project, 599 of them the project's, whose uses took 53 seconds to
+  gather and crowded the project's own out of the rows shown. Exact matches
+  answer as in 2.2.6, and `find_references` shows their rows first.
 - `find_references` counts the symbols and references of a name before it cuts
   the rows to `maxResults`, and says when a symbol has no row shown. It counted
   the rows shown.

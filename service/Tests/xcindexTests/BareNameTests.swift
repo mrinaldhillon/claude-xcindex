@@ -37,6 +37,15 @@ struct BareNameTests {
         }
 
         """.write(to: sources.appendingPathComponent("Pages.swift"), atomically: true, encoding: .utf8)
+        // A function's uses that sort before a property's of the same name.
+        try """
+        func weigh(_ bin: Bin) -> Int { bin.heft(times: 1) + bin.heft(times: 2) }
+        struct Bin {
+            var heft = 0
+            func heft(times factor: Int) -> Int { heft * factor }
+        }
+
+        """.write(to: sources.appendingPathComponent("Bin.swift"), atomically: true, encoding: .utf8)
         // 101 functions called `crowd`, and 101 properties called `label`.
         try (0 ... 100).map { "func crowd(a\($0): Int) {}\nstruct Tag\($0) { let label = \($0) }\n" }.joined()
             .write(to: sources.appendingPathComponent("Crowd.swift"), atomically: true, encoding: .utf8)
@@ -114,7 +123,15 @@ struct BareNameTests {
         #expect(sorted.contains("such as 'sorted()'"))
         let symbol = try await Self.call("find_symbol", "append")
         #expect(symbol.hasPrefix("Found 1 symbol(s) named 'append':"))
-        #expect(symbol.contains("such as 'append(_:)'"))
+        #expect(symbol.contains("find_references answers their uses by a full name, such as 'append(_:)'"))
+    }
+
+    @Test("the rows of a symbol named exactly as asked come before those matched by labels")
+    func exactRowsFirst() async throws {
+        let heft = try await Self.call("find_references", "heft", maxResults: 2)
+        #expect(heft.hasPrefix("2 symbols named 'heft'; pass usr for one. (showing first 2 of 5 references)"))
+        #expect(heft.contains("instanceProperty heft  "), "the property's rows are shown")
+        #expect(!heft.contains("instanceMethod heft(times:)  "), "the function's rows are cut")
     }
 
     @Test("a bare name of more than 100 of the project's functions is answered")

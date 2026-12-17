@@ -54,9 +54,13 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            let asked: (all: Set<String>, sdkLeftOut: SDKFunctionsLeftOut?) =
-                usr.map { ([$0], nil) } ?? querier.usrs(asked: symbolName ?? "")
-            let occurrences = querier.findRefs(usrs: asked.all)
+            let asked = usr.map { AskedUSRs(all: [$0], exact: [$0], sdkLeftOut: nil) }
+                ?? querier.usrs(asked: symbolName ?? "")
+            // The rows of the symbols named exactly as asked come first, so a
+            // bare name's functions, matched by their labels, never push a
+            // property of that name (or ObjC's `init`) past the rows shown.
+            let rows = querier.findRefs(usrs: asked.all)
+            let occurrences = rows.filter { asked.exact.contains($0.usr) } + rows.filter { !asked.exact.contains($0.usr) }
             var found = Self.naming(stale: querier, Response(occurrences: occurrences))
             found.sdkFunctionsLeftOut = asked.sdkLeftOut
             // Name each symbol in the answer, so rows of same-named symbols

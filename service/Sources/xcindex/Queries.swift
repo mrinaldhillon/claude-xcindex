@@ -92,10 +92,12 @@ final class IndexQuerier {
         findRefs(usrs: usrs(asked: symbolName).all)
     }
 
-    /// The USRs `symbolName` asks for, and the SDK's functions it left out.
-    func usrs(asked symbolName: String) -> (all: Set<String>, sdkLeftOut: SDKFunctionsLeftOut?) {
+    /// The USRs `symbolName` asks for, those of them named exactly so, and the
+    /// SDK's functions it left out.
+    func usrs(asked symbolName: String) -> AskedUSRs {
         let asked = canonicalOccurrences(asked: symbolName)
-        return (Set(asked.found.map(\.symbol.usr)), asked.sdkLeftOut)
+        let exact = asked.found.filter { $0.symbol.name == symbolName }.map(\.symbol.usr)
+        return AskedUSRs(all: Set(asked.found.map(\.symbol.usr)), exact: Set(exact), sdkLeftOut: asked.sdkLeftOut)
     }
 
     /// All occurrences of the symbols `usrs`.
@@ -372,6 +374,14 @@ final class IndexQuerier {
                 : "Index store found at \(storePath) (last modified \(indexMtime!))."
         )
     }
+}
+
+/// The symbols a name asks for, by USR (`IndexQuerier.usrs(asked:)`).
+struct AskedUSRs {
+    let all: Set<String>
+    /// Those named exactly as asked: their rows come first in an answer.
+    let exact: Set<String>
+    let sdkLeftOut: SDKFunctionsLeftOut?
 }
 
 // MARK: - Opening and refreshing
