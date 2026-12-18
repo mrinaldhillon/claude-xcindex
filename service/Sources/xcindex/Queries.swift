@@ -89,7 +89,8 @@ final class IndexQuerier {
     /// All occurrences of the symbols `symbolName` asks for (see
     /// `canonicalOccurrences(asked:)`), deduplicated and sorted by file+line.
     func findRefs(symbolName: String) -> [OccurrenceResult] {
-        findRefs(usrs: usrs(asked: symbolName).all)
+        let asked = usrs(asked: symbolName)
+        return findRefs(usrs: asked.all, first: asked.exact)
     }
 
     /// The USRs `symbolName` asks for, those of them named exactly so, and the
@@ -100,12 +101,15 @@ final class IndexQuerier {
         return AskedUSRs(all: Set(asked.found.map(\.symbol.usr)), exact: Set(exact), sdkLeftOut: asked.sdkLeftOut)
     }
 
-    /// All occurrences of the symbols `usrs`.
-    func findRefs(usrs: Set<String>) -> [OccurrenceResult] {
+    /// All occurrences of the symbols `usrs`, one row per position. The symbols
+    /// `first` (those named exactly as asked) claim their positions before the
+    /// rest, so a function matched by its labels never takes a row of theirs,
+    /// as when a macro's expansion records both at the macro's position.
+    func findRefs(usrs: Set<String>, first: Set<String> = []) -> [OccurrenceResult] {
         var seen = Set<String>()
         var results: [OccurrenceResult] = []
 
-        for usr in usrs.sorted() {
+        for usr in first.intersection(usrs).sorted() + usrs.subtracting(first).sorted() {
             let occurrences = occurrences(
                 ofUSR: usr,
                 roles: [.definition, .declaration, .reference, .call, .read, .write, .overrideOf]

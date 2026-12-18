@@ -49,14 +49,50 @@ struct BareNameTests {
         // 101 functions called `crowd`, and 101 properties called `label`.
         try (0 ... 100).map { "func crowd(a\($0): Int) {}\nstruct Tag\($0) { let label = \($0) }\n" }.joined()
             .write(to: sources.appendingPathComponent("Crowd.swift"), atomically: true, encoding: .utf8)
-        return try FixtureBuilder.buildSPMIndex(packagePath: package, sourceDir: sources, reuseScratch: nil).storePath
+        // A property and a function of one name, both used in one #expect: the
+        // macro's expansion records each of them at the macro's own position.
+        try """
+        public struct Crate {
+            public var load = 0
+            public init() {}
+            public func load(times factor: Int) -> Int { load * factor }
+        }
+
+        """.write(to: sources.appendingPathComponent("Crate.swift"), atomically: true, encoding: .utf8)
+        try addTestTarget(to: package, file: "CrateTests.swift", source: """
+        import CanaryApp
+        import Testing
+
+        @Test func crateLoad() {
+            let crate = Crate()
+            #expect(crate.load == crate.load(times: 1))
+        }
+
+        """)
+        return try FixtureBuilder.buildSPMIndex(
+            packagePath: package, sourceDir: sources, reuseScratch: nil, buildTests: true
+        ).storePath
+    }
+
+    /// Give the canary copy at `package` a test target holding one file.
+    static func addTestTarget(to package: URL, file: String, source: String) throws {
+        let manifest = package.appendingPathComponent("Package.swift")
+        try String(contentsOf: manifest, encoding: .utf8).replacingOccurrences(
+            of: "            path: \"Sources/CanaryApp\"\n        ),\n",
+            with: "            path: \"Sources/CanaryApp\"\n        ),\n"
+                + "        .testTarget(\n            name: \"CanaryAppTests\",\n"
+                + "            dependencies: [\"CanaryApp\"],\n            path: \"Tests/CanaryAppTests\"\n        ),\n"
+        ).write(to: manifest, atomically: true, encoding: .utf8)
+        let tests = package.appendingPathComponent("Tests/CanaryAppTests")
+        try FileManager.default.createDirectory(at: tests, withIntermediateDirectories: true)
+        try source.write(to: tests.appendingPathComponent(file), atomically: true, encoding: .utf8)
     }
 
     static func call(_ tool: String, _ name: String, maxResults: Int? = nil) async throws -> String {
         let storePath = try store.get()
         var arguments: [String: Value] = ["symbolName": .string(name), "indexStorePath": .string(storePath)]
         arguments["maxResults"] = maxResults.map { .int($0) }
-        return try await StalenessTests.text(Dispatcher.handle(
+        return await StalenessTests.text(Dispatcher.handle(
             name: tool,
             arguments: arguments,
             processor: RequestProcessor()
@@ -132,6 +168,24 @@ struct BareNameTests {
         #expect(heft.hasPrefix("2 symbols named 'heft'; pass usr for one. (showing first 2 of 5 references)"))
         #expect(heft.contains("instanceProperty heft  "), "the property's rows are shown")
         #expect(!heft.contains("instanceMethod heft(times:)  "), "the function's rows are cut")
+    }
+
+    @Test("a bare name keeps every row of the symbol named exactly so, where a function of that name has one there too")
+    func exactRowsKept() async throws {
+        let symbols = try await Self.call("find_symbol", "load")
+        let lines = symbols.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        let property = try #require(lines.firstIndex(of: "Name: load").map { lines[$0 + 1] })
+        let usr = property.replacingOccurrences(of: "USR:", with: "").trimmingCharacters(in: .whitespaces)
+        let byUSR = try await StalenessTests.text(Dispatcher.handle(
+            name: "find_references",
+            arguments: ["usr": .string(usr), "indexStorePath": .string(Self.store.get())],
+            processor: RequestProcessor()
+        ))
+        let alone = try #require(byUSR.split(separator: "\n").first.flatMap { $0.split(separator: " ").dropFirst().first })
+        #expect(byUSR.contains("CrateTests.swift"), "the #expect's row is the property's")
+
+        let bare = try await Self.call("find_references", "load")
+        #expect(bare.contains("\(usr)  — \(alone) reference(s)"), "the property keeps its \(alone) rows: \(bare)")
     }
 
     @Test("a bare name of more than 100 of the project's functions is answered")

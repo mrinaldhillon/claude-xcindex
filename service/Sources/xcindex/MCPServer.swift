@@ -788,7 +788,7 @@ extension Dispatcher {
         guard let newName = args["newName"]?.stringValue, !newName.isEmpty else {
             return error("plan_rename requires 'newName'")
         }
-        let maxRanges = args["maxRanges"]?.intValue ?? 500
+        let maxRanges = max(1, args["maxRanges"]?.intValue ?? 500)
         let req = Request(
             op: "planRename",
             projectPath: args["projectPath"]?.stringValue,

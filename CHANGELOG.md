@@ -51,8 +51,8 @@ Mac store.
 - `find_references` counts the symbols and references of a name, and the
   implicit ones among them, before it cuts the rows to `maxResults`, and says
   when a symbol has no row shown. It counted the rows shown.
-- `find_references` with a `maxResults` below 1 shows one row; a negative value
-  stopped the server.
+- `find_references` with a `maxResults` below 1 shows one row, and `plan_rename`
+  with a `maxRanges` below 1 one range; a negative value stopped the server.
 
 ### Changed
 - A call with neither `projectPath` nor `indexStorePath` still fails, but the

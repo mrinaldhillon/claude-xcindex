@@ -59,7 +59,7 @@ actor RequestProcessor {
             // The rows of the symbols named exactly as asked come first, so a
             // bare name's functions, matched by their labels, never push a
             // property of that name (or ObjC's `init`) past the rows shown.
-            let rows = querier.findRefs(usrs: asked.all)
+            let rows = querier.findRefs(usrs: asked.all, first: asked.exact)
             let occurrences = rows.filter { asked.exact.contains($0.usr) } + rows.filter { !asked.exact.contains($0.usr) }
             var found = Self.naming(stale: querier, Response(occurrences: occurrences))
             found.sdkFunctionsLeftOut = asked.sdkLeftOut
