@@ -48,9 +48,9 @@ Mac store.
   a real project, 599 of them the project's, whose uses took 53 seconds to
   gather and crowded the project's own out of the rows shown. Exact matches
   answer as in 2.2.6, and `find_references` shows their rows first.
-- `find_references` counts the symbols and references of a name before it cuts
-  the rows to `maxResults`, and says when a symbol has no row shown. It counted
-  the rows shown.
+- `find_references` counts the symbols and references of a name, and the
+  implicit ones among them, before it cuts the rows to `maxResults`, and says
+  when a symbol has no row shown. It counted the rows shown.
 - `find_references` with a `maxResults` below 1 shows one row; a negative value
   stopped the server.
 
