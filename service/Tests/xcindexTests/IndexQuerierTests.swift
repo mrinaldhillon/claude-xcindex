@@ -35,9 +35,7 @@ struct IndexQuerierTests {
         let fixture = try FixtureHolder.shared()
         let querier = try await IndexQuerier.open(storePath: fixture.storePath)
 
-        // IndexStoreDB stores Swift method names with their argument
-        // labels baked in ("fetchUser(id:)"), so an exact-name query
-        // needs the full signature.
+        // The full name, labels included; BareNameTests asks by the bare one.
         let refs = querier.findRefs(symbolName: "fetchUser(id:)")
 
         // There's a definition in UserService.swift and calls in

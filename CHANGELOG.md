@@ -37,12 +37,34 @@ Mac store.
 - A relative custom DerivedData location resolves against a package folder
   itself when the project is a package opened without an .xcodeproj, as Xcode
   and `xcodebuild` do; it looked one folder up and found nothing.
+- A function is found by its bare name (#26). The index stores it with its
+  labels (`fetchUser(id:)`), and `find_symbol` and `find_references` matched
+  the exact name only: `fetchUser` found nothing or, where a property had the
+  name, gave the property alone and did not say that functions were left out.
+  A bare name now also matches the project's functions and enum cases of that
+  name, whatever their labels. The SDK's functions of that name are left out,
+  and the answer says how many and names one: `find_references` answers their
+  uses by its full name (`append(_:)`). A bare `init` matched 10,288 symbols on
+  a real project, 599 of them the project's, whose uses took 53 seconds to
+  gather and crowded the project's own out of the rows shown. Exact matches
+  answer as in 2.2.6, and `find_references` shows their rows first.
+- `find_references` counts the symbols and references of a name, and the
+  implicit ones among them, before it cuts the rows to `maxResults`, and says
+  when a symbol has no row shown. It counted the rows shown.
+- `find_references` with a `maxResults` below 1 shows one row, and `plan_rename`
+  with a `maxRanges` below 1 one range; a negative value stopped the server.
 
 ### Changed
 - A call with neither `projectPath` nor `indexStorePath` still fails, but the
   message names the project in the session's folder ("pass projectPath:
   …/App.xcodeproj"), or lists several. It never answers from a guessed
   project.
+- `find_symbol` prints each symbol's own name and puts those named exactly as
+  asked first, all of them. Of those a bare name matches by their labels, it
+  shows the first 100 and says how many there are. `find_references` prints
+  the name in each symbol's heading.
+- An empty answer says that the index leaves out what is declared inside a
+  function, and that an Objective-C method is named by its selector.
 
 
 ### Fixed

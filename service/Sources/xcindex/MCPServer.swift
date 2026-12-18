@@ -99,8 +99,10 @@ private enum ToolDefinitions {
         name: "find_references",
         description: "Find the occurrences of a Swift/ObjC symbol in Xcode's index (and a local package's " +
             "own), each with file+line+column+role. Pass usr (from find_symbol) for exactly one " +
-            "symbol. A symbolName matches every symbol with that name, in any type or module, and the " +
-            "answer groups the rows by symbol, saying how many there are. The answer also names files " +
+            "symbol. A symbolName matches every symbol with that name, in any type or module, and a " +
+            "function of the project by its bare name whatever its labels (the SDK's by its full name); " +
+            "the answer groups the rows by symbol, " +
+            "saying how many there are. The answer also names files " +
             "the index has no unit for that mention the name. For reading who uses a symbol, the answer " +
             "is enough; before a rename, a deletion or a signature change, also word-search the name.",
         inputSchema: Schema.object(
@@ -109,8 +111,10 @@ private enum ToolDefinitions {
                     "USR of exactly one symbol, from find_symbol. Takes precedence over symbolName."
                 ),
                 "symbolName": Schema.string(
-                    "Name of the symbol (e.g. 'UserService', 'fetchUser(id:)'). Case-sensitive; " +
-                        "matches every symbol of that name. Use the declaration name, not a qualified path."
+                    "Name of the symbol (e.g. 'UserService', 'fetchUser', 'fetchUser(id:)'). Case-sensitive. " +
+                        "A bare name matches every symbol of that name and the project's functions with any " +
+                        "labels (the SDK's by their full name); with labels, only that function. Use the " +
+                        "declaration name, not a qualified path."
                 ),
                 "projectPath": Schema.projectParams["projectPath"]!,
                 "indexStorePath": Schema.projectParams["indexStorePath"]!,
@@ -128,12 +132,14 @@ private enum ToolDefinitions {
         description: "Look up a symbol by name and return its kind, language, USR, and definition location. " +
             "Use this BEFORE find_references or find_definition to disambiguate " +
             "overloaded names (e.g. multiple types named 'Delegate' in different modules). " +
-            "Returns one result per distinct symbol that exactly matches the name.",
+            "Returns one result per distinct symbol of that name; a bare name also matches the project's " +
+            "functions and enum cases stored with labels ('fetchUser' finds 'fetchUser(id:)'), and says how " +
+            "many of the SDK's it left out.",
         inputSchema: Schema.object(
             properties: [
                 "symbolName": Schema.string(
-                    "Exact symbol name to look up (case-sensitive). " +
-                        "E.g. 'URLSession', 'fetchUser', 'AuthDelegate'."
+                    "Whole symbol name to look up (case-sensitive), a function with or without its labels. " +
+                        "E.g. 'URLSession', 'fetchUser', 'fetchUser(id:)'."
                 ),
                 "projectPath": Schema.projectParams["projectPath"]!,
                 "indexStorePath": Schema.projectParams["indexStorePath"]!
@@ -308,7 +314,7 @@ enum Dispatcher {
         guard usr != nil || symbolName != nil else {
             return error("find_references requires 'symbolName' or 'usr'")
         }
-        let maxResults = args["maxResults"]?.intValue ?? 100
+        let maxResults = max(1, args["maxResults"]?.intValue ?? 100)
         let req = Request(
             op: "findRefs",
             projectPath: args["projectPath"]?.stringValue,
@@ -322,37 +328,42 @@ enum Dispatcher {
         }
 
         let occurrences = resp.occurrences ?? []
-        let capped = Array(occurrences.prefix(maxResults))
         let name = symbolName ?? occurrences.first?.symbolName ?? usr ?? ""
-
         var lines: [String] = []
-        if capped.isEmpty {
-            lines.append("No references found for '\(name)'.")
-            lines.append("Check that the project has been built in Xcode and the symbol name is exact.")
-            if let note = uncoveredNote(resp) {
+        if occurrences.isEmpty {
+            lines.append("No references found for '\(name)'. \(notFoundHint)")
+            for note in [sdkNote(resp.sdkFunctionsLeftOut, name: name), uncoveredNote(resp)].compactMap({ $0 }) {
                 lines.append("\n⚠️  \(note)")
             }
         } else {
-            lines = referenceLines(capped, total: occurrences.count, name: name, symbols: resp.symbols ?? [])
-            for note in [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].compactMap({ $0 }) {
+            lines = referenceLines(occurrences, limit: maxResults, name: name, symbols: resp.symbols ?? [])
+            let notes = [
+                sdkNote(resp.sdkFunctionsLeftOut, name: name), staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)
+            ]
+            for note in notes.compactMap({ $0 }) {
                 lines.append("\n⚠️  \(note)")
             }
-            if occurrences.count > capped.count {
+            if occurrences.count > maxResults {
                 lines.append("\nResults truncated. Increase maxResults to see all \(occurrences.count) occurrences.")
             }
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
     }
 
-    /// The rows of a find_references answer. When the rows belong to more
-    /// than one symbol (a name several symbols share), the answer says so
-    /// first and groups the rows under each symbol: kind, definition
-    /// file:line, then the USR. An implicit row (generated by the compiler:
-    /// a macro expansion, an implied call) is said not to be a separate use.
+    /// The first `limit` rows of a find_references answer. When the
+    /// occurrences belong to more than one symbol (a name several symbols
+    /// share), the answer says so first and groups the rows under each symbol:
+    /// kind, name, definition file:line, then the USR. Symbols, references and
+    /// implicit references are counted before the rows are cut; the rows come
+    /// in the order given (exact matches first, `RequestProcessor.handleFindRefs`).
+    /// An implicit row (generated by the compiler: a macro expansion, an implied
+    /// call) is said not to be a separate use.
     static func referenceLines(
-        _ rows: [OccurrenceResult], total: Int, name: String, symbols: [SymbolResult]
+        _ occurrences: [OccurrenceResult], limit: Int, name: String, symbols: [SymbolResult]
     ) -> [String] {
-        let shown = rows.count < total ? " (showing first \(rows.count))" : ""
+        let total = occurrences.count
+        let rows = Array(occurrences.prefix(limit))
+        let cut = rows.count < total
         func row(_ occ: OccurrenceResult) -> String {
             let base = "  \(occ.path):\(occ.line):\(occ.column)  [\(occ.roles.joined(separator: ", "))]"
             return occ.roles.contains("implicit")
@@ -363,12 +374,15 @@ enum Dispatcher {
             let implicit = rows.filter { $0.roles.contains("implicit") }.count
             return implicit == 0 ? "" : " (\(implicit) implicit: not a separate use)"
         }
-        let groups = Dictionary(grouping: rows, by: \.usr)
-        guard groups.count > 1 else {
-            return ["Found \(total) reference(s) for '\(name)'\(count(rows))\(shown):\n"] + rows.map(row)
+        let rowsOf = Dictionary(grouping: occurrences, by: \.usr)
+        guard rowsOf.count > 1 else {
+            let shown = cut ? " (showing first \(rows.count))" : ""
+            return ["Found \(total) reference(s) for '\(rows.first?.symbolName ?? name)'\(count(occurrences))\(shown):\n"] + rows.map(row)
         }
         let byUSR = Dictionary(symbols.map { ($0.usr, $0) }, uniquingKeysWith: { first, _ in first })
-        var lines = ["\(groups.count) symbols named '\(name)'; pass usr for one.\(shown)"]
+        let groups = Dictionary(grouping: rows, by: \.usr)
+        let shown = cut ? " (showing first \(rows.count) of \(total) references)" : ""
+        var lines = ["\(rowsOf.count) symbols named '\(name)'; pass usr for one.\(shown)"]
         let ordered = groups.keys.sorted { lhs, rhs in
             let left = byUSR[lhs].map { "\($0.definitionPath ?? ""):\($0.definitionLine ?? 0)" } ?? lhs
             let right = byUSR[rhs].map { "\($0.definitionPath ?? ""):\($0.definitionLine ?? 0)" } ?? rhs
@@ -379,9 +393,18 @@ enum Dispatcher {
             let symbol = byUSR[usr]
             let site = symbol.flatMap { sym in sym.definitionPath.map { "\($0):\(sym.definitionLine ?? 0)" } }
                 ?? "definition not in the index"
+            let all = rowsOf[usr] ?? members
+            let of = members.count < all.count ? "\(members.count) of \(all.count) " : "\(all.count) "
             lines.append("")
-            lines.append("\(symbol?.kind ?? "symbol")  \(site)  \(usr)  — \(members.count) reference(s)\(count(members)):")
+            lines.append("\(symbol?.kind ?? "symbol") \(members.first?.symbolName ?? "")  \(site)  \(usr)  — " +
+                "\(of)reference(s)\(count(all)):")
             lines.append(contentsOf: members.map(row))
+        }
+        let hidden = rowsOf.count - groups.count
+        if hidden > 0 {
+            lines.append("")
+            lines.append("\(hidden) symbol\(hidden == 1 ? " has" : "s have") no row shown. " +
+                "Raise maxResults, or pass the usr of one from find_symbol.")
         }
         return lines
     }
@@ -406,12 +429,37 @@ enum Dispatcher {
         }
 
         let symbols = resp.symbols ?? []
-        if symbols.isEmpty {
-            return .init(content: [text("No symbols found for '\(symbolName)'. Check the exact spelling and that the project has been built.")])
+        var lines = symbols.isEmpty
+            ? ["No symbols found for '\(symbolName)'. \(notFoundHint)"]
+            : symbolLines(symbols, name: symbolName)
+        if let note = sdkNote(resp.sdkFunctionsLeftOut, name: symbolName, inFindSymbol: true) {
+            lines.append("\n⚠️  \(note)")
         }
+        return .init(content: [text(lines.joined(separator: "\n"))])
+    }
 
-        var lines = ["Found \(symbols.count) symbol(s) named '\(symbolName)':\n"]
-        for symbol in symbols {
+    private static let symbolLimit = 100
+
+    /// What an empty answer to a name can mean.
+    private static let notFoundHint = "Check the spelling and the case, and that the project has been built. The index " +
+        "leaves out what is declared inside a function (a nested function, a local variable): a word search finds those. " +
+        "An Objective-C method is named by its selector ('save:completion:')."
+
+    /// The answer of find_symbol: every symbol named exactly `name`, as 2.2.6
+    /// gave them, then at most `symbolLimit` of those a bare name matched by
+    /// their labels: a bare `init` can match more than a session can read.
+    static func symbolLines(_ symbols: [SymbolResult], name: String) -> [String] {
+        let exact = symbols.filter { $0.name == name }
+        let byLabels = symbols.filter { $0.name != name }
+        let shownByLabels = byLabels.prefix(symbolLimit)
+        let cut = shownByLabels.count < byLabels.count
+            ? " (showing the \(exact.count) named exactly so and the first \(shownByLabels.count) of " +
+            "\(byLabels.count) with labels; a name with its labels, such as " +
+            "'\(shownByLabels.first?.name ?? name)', narrows them)"
+            : ""
+        var lines = ["Found \(symbols.count) symbol(s) named '\(name)'\(cut):\n"]
+        for symbol in exact + shownByLabels {
+            lines.append("  Name: \(symbol.name)")
             lines.append("  USR:  \(symbol.usr)")
             lines.append("  Kind: \(symbol.kind)  Language: \(symbol.language)")
             if let path = symbol.definitionPath, let line = symbol.definitionLine {
@@ -419,7 +467,7 @@ enum Dispatcher {
             }
             lines.append("")
         }
-        return .init(content: [text(lines.joined(separator: "\n"))])
+        return lines
     }
 
     // MARK: find_definition
@@ -511,6 +559,25 @@ enum Dispatcher {
             lines.append("\n⚠️  \(note)")
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
+    }
+}
+
+// MARK: - Notes on a name's answer
+
+extension Dispatcher {
+    /// The SDK's functions a bare name matched by their labels and left out,
+    /// and how to ask for one. find_symbol lists no symbol of the SDK, even by
+    /// its full name, so its note sends the caller to find_references.
+    static func sdkNote(_ leftOut: SDKFunctionsLeftOut?, name: String, inFindSymbol: Bool = false) -> String? {
+        guard let leftOut else { return nil }
+        let count = leftOut.count
+        let subject = count == 1 ? "function of the SDK named '\(name)' is" : "functions of the SDK named '\(name)' are"
+        guard !inFindSymbol else {
+            return "\(count) \(subject) left out: find_symbol lists the project's symbols only. " +
+                "find_references answers their uses by a full name, such as '\(leftOut.example)'."
+        }
+        return "\(count) \(subject) left out. Ask for \(count == 1 ? "it" : "one") with its labels, " +
+            "such as '\(leftOut.example)'."
     }
 }
 
@@ -721,7 +788,7 @@ extension Dispatcher {
         guard let newName = args["newName"]?.stringValue, !newName.isEmpty else {
             return error("plan_rename requires 'newName'")
         }
-        let maxRanges = args["maxRanges"]?.intValue ?? 500
+        let maxRanges = max(1, args["maxRanges"]?.intValue ?? 500)
         let req = Request(
             op: "planRename",
             projectPath: args["projectPath"]?.stringValue,

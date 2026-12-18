@@ -80,8 +80,10 @@ struct MCPServerDispatcherTests {
         #expect(!text.contains("Plan truncated to"))
     }
 
-    @Test("plan_rename emits the truncation banner when maxRanges caps the plan")
-    func planRenameTruncationBanner() async throws {
+    /// A maxRanges below 1 gives one range, as maxResults does, and never
+    /// stops the server (a negative cut traps).
+    @Test("plan_rename emits the truncation banner when maxRanges caps the plan", arguments: [1, 0, -1])
+    func planRenameTruncationBanner(maxRanges: Int) async throws {
         let fixture = try FixtureBuilder.buildCanaryIndex()
         let packageRoot = URL(fileURLWithPath: fixture.sourceDir)
             .deletingLastPathComponent()
@@ -102,7 +104,7 @@ struct MCPServerDispatcherTests {
             "newName": .string("AccountService"),
             "projectPath": .string(packageRoot.path),
             "indexStorePath": .string(fixture.storePath),
-            "maxRanges": .int(1)
+            "maxRanges": .int(maxRanges)
         ]
         let result = await Dispatcher.handle(
             name: "plan_rename",

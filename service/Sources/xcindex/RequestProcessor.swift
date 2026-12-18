@@ -54,8 +54,15 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            let occurrences = usr.map { querier.findRefs(usr: $0) } ?? querier.findRefs(symbolName: symbolName ?? "")
+            let asked = usr.map { AskedUSRs(all: [$0], exact: [$0], sdkLeftOut: nil) }
+                ?? querier.usrs(asked: symbolName ?? "")
+            // The rows of the symbols named exactly as asked come first, so a
+            // bare name's functions, matched by their labels, never push a
+            // property of that name (or ObjC's `init`) past the rows shown.
+            let rows = querier.findRefs(usrs: asked.all, first: asked.exact)
+            let occurrences = rows.filter { asked.exact.contains($0.usr) } + rows.filter { !asked.exact.contains($0.usr) }
             var found = Self.naming(stale: querier, Response(occurrences: occurrences))
+            found.sdkFunctionsLeftOut = asked.sdkLeftOut
             // Name each symbol in the answer, so rows of same-named symbols
             // can be told apart.
             found.symbols = Set(occurrences.map(\.usr)).sorted().compactMap { querier.symbolSummary(usr: $0) }
@@ -75,7 +82,10 @@ actor RequestProcessor {
         }
         do {
             let querier = try await makeQuerier(request)
-            return Response(symbols: querier.findSymbol(symbolName: symbolName))
+            let answer = querier.findSymbolAnswer(symbolName: symbolName)
+            var response = Response(symbols: answer.symbols)
+            response.sdkFunctionsLeftOut = answer.sdkLeftOut
+            return response
         } catch {
             return Response(error: error.localizedDescription)
         }
