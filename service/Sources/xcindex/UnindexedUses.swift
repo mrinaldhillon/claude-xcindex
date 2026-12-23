@@ -33,12 +33,23 @@ enum UnindexedUses {
         let owner = querier.parent(of: symbol)?.name
         let name = RenamePlanner.baseName(of: fullName)
         let sources = SourceLines()
+        // Reading all the index has of a file is the slow part: most files are
+        // told apart before it.
+        var own: [String: Set<String>] = [:]
+        for (path, rows) in Dictionary(grouping: querier.occurrences(ofUSR: usr, roles: .all), by: \.location.path) {
+            own[IndexQuerier.canonical(path), default: []]
+                .formUnion(rows.map { "\($0.location.line):\($0.location.utf8Column)" })
+        }
         return Coverage.files(Coverage.swiftSources(under: root), mentioning: name).flatMap { path -> [Place] in
-            let known = querier.places(of: name, in: path, sources: sources)
-            // Most files hold the name only where the index has it.
-            guard sources.mentions(name, path: path).contains(where: { !known.contains($0) }) else { return [] }
             let isUnread = querier.fileState(path) == .noUnit
-            let readLines = isType || isUnread ? [] : Set(querier.occurrences(inFile: path).map(\.location.line))
+            guard isType || isUnread || sources.hasConditions(path: path) else { return [] }
+            let mentions = sources.mentions(name, path: path)
+            let ownHere = own[IndexQuerier.canonical(path)] ?? []
+            guard mentions.contains(where: { !ownHere.contains($0) }) else { return [] }
+            let rows = querier.occurrences(inFile: path)
+            let known = querier.places(of: name, among: rows, sources: sources)
+            guard mentions.contains(where: { !known.contains($0) }) else { return [] }
+            let readLines = isType || isUnread ? [] : Set(rows.map(\.location.line))
             return sources.words(name, path: path).filter { word in
                 guard !known.contains("\(word.line):\(word.column)") else { return false }
                 if isType { return !word.isLocalType }
@@ -82,11 +93,11 @@ extension IndexQuerier {
             .flatMap { path in stores.flatMap { $0.db.symbolOccurrences(inFilePath: path) } }
     }
 
-    /// `line:column` of the name at every occurrence in the file of a symbol
+    /// `line:column` of the name at each of a file's `rows` that is of a symbol
     /// named `name`, labels aside.
-    func places(of name: String, in path: String, sources: SourceLines) -> Set<String> {
-        Set(occurrences(inFile: path).filter { RenamePlanner.baseName(of: $0.symbol.name) == name }.map { occurrence in
-            let (line, column) = (occurrence.location.line, occurrence.location.utf8Column)
+    func places(of name: String, among rows: [SymbolOccurrence], sources: SourceLines) -> Set<String> {
+        Set(rows.filter { RenamePlanner.baseName(of: $0.symbol.name) == name }.map { row in
+            let (path, line, column) = (row.location.path, row.location.line, row.location.utf8Column)
             return "\(line):\(sources.column(of: name, path: path, line: line, column: column))"
         })
     }

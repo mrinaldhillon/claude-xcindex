@@ -72,6 +72,13 @@ final class SourceLines {
         }
     }
 
+    /// Whether a line of the file begins an `#if`.
+    func hasConditions(path: String) -> Bool {
+        guard text(path: path, line: 1) != nil, let lines = files[path] ?? nil else { return false }
+        let mark = Array("#if".utf8)
+        return lines.contains { $0.drop { $0 == 0x20 || $0 == 0x09 }.starts(with: mark) }
+    }
+
     func isAttributed(_ attribute: String, path: String, line: Int, column: Int) -> Bool {
         offset(path: path, line: line, column: column).flatMap { parsed(path)?.hasAttribute(attribute, variableAt: $0) } ?? false
     }
