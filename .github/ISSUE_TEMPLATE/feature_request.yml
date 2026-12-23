@@ -8,7 +8,7 @@ body:
       value: |
         Before filing: consider whether this is a use-case best served by an
         existing tool (see the README's "MCP tool surface" table) or a new
-        capability. For larger proposals, please open a Discussion first so
+        capability. For larger proposals, please file this first so
         we can align on direction before you invest in a PR.
 
   - type: textarea

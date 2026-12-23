@@ -14,7 +14,7 @@ basics for getting your changes merged.
 ## Getting started
 
 ```sh
-git clone https://github.com/drewalth/claude-xcindex.git
+git clone https://github.com/mrinaldhillon/claude-xcindex.git
 cd claude-xcindex
 make build-debug
 make test
@@ -219,6 +219,6 @@ To land a change *without* triggering a release, use `docs:`,
 
 ## Questions?
 
-- Bugs and feature requests: [open an issue](https://github.com/drewalth/claude-xcindex/issues/new/choose).
+- Bugs, feature requests, usage questions and early-stage ideas:
+  [open an issue](https://github.com/mrinaldhillon/claude-xcindex/issues/new/choose).
 - Security vulnerabilities: see [SECURITY.md](./SECURITY.md).
-- Usage questions and early-stage ideas: [Discussions](https://github.com/drewalth/claude-xcindex/discussions).

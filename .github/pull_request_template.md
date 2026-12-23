@@ -13,7 +13,7 @@ Thanks for contributing to xcindex!
 
 <!-- What does this change and why? 1-3 sentences. -->
 
-## Linked issues / discussions
+## Linked issues
 
 <!-- "Closes #123" or "Refs #123" if applicable. -->
 

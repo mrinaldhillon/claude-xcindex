@@ -3,16 +3,17 @@
 ## Supported versions
 
 Only the latest released version of `xcindex` receives fixes. Check
-the [releases page](https://github.com/drewalth/claude-xcindex/releases)
+the [releases page](https://github.com/mrinaldhillon/claude-xcindex/releases)
 for the current version.
 
 ## Reporting a vulnerability
 
-Please **do not open a public GitHub issue** for security reports.
+Please **do not put the details of a security report in a public GitHub issue**.
 
-Prefer [GitHub's private vulnerability reporting](https://github.com/drewalth/claude-xcindex/security/advisories/new)
-for this repository. If that's unavailable to you, email
-`andrew.althage@gmail.com` with a description and reproduction steps.
+Prefer [GitHub's private vulnerability reporting](https://github.com/mrinaldhillon/claude-xcindex/security/advisories/new)
+for this repository. If that's unavailable to you, open an issue that says only
+that you have a security report, with no details of it, and the maintainer will
+arrange a private way to send them.
 
 Expected response: acknowledgement within 7 days, triage within 14 days.
 If the finding is confirmed, coordinated disclosure is preferred — a fix

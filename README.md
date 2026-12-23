@@ -1,4 +1,4 @@
-![Hero](https://raw.githubusercontent.com/drewalth/claude-xcindex/main/assets/hero.png)
+![Hero](https://raw.githubusercontent.com/mrinaldhillon/claude-xcindex/main/assets/hero.png)
 
 # xcindex
 
@@ -31,8 +31,8 @@ when the index is stale rather than acting.
 ## Install
 
 ```
-claude plugin marketplace add anthropics/claude-plugins-community
-claude plugin install claude-xcindex@claude-community
+claude plugin marketplace add mrinaldhillon/claude-xcindex
+claude plugin install xcindex@mrinal-xcindex
 ```
 
 First run downloads the matching `xcindex` binary from the GitHub release
@@ -58,7 +58,7 @@ Verify with `/plugin` and `/xcindex:status`. If anything looks off, run
 Useful for pinning to a specific commit or hacking on the plugin:
 
 ```sh
-git clone https://github.com/drewalth/claude-xcindex.git
+git clone https://github.com/mrinaldhillon/claude-xcindex.git
 cd claude-xcindex/service && swift build -c release
 ```
 

@@ -47,14 +47,15 @@ authoritative meanwhile.
 ## Tools don't appear in Claude Code
 
 1. Run `/plugin` — `xcindex` should be listed. If it isn't,
-   install it: `/plugin install drewalth/claude-xcindex`.
+   install it: `/plugin marketplace add mrinaldhillon/claude-xcindex`, then
+   `/plugin install xcindex@mrinal-xcindex`.
 2. If it's listed but neither the `mcp__xcindex__*` (project install) nor
    `mcp__plugin_xcindex_xcindex__*` (plugin install) tools are present, the
    launcher couldn't resolve the Swift binary. Check:
    - `bin/xcindex` exists and is executable, **or**
    - `service/.build/release/xcindex` exists (from-source build), **or**
    - A matching asset exists at
-     <https://github.com/drewalth/claude-xcindex/releases>.
+     <https://github.com/mrinaldhillon/claude-xcindex/releases>.
 3. As a fallback, run `/xcindex:setup` — it will rebuild from source if
    the binary is missing.
 
@@ -88,7 +89,7 @@ If you're on an older version, `/plugin update` and retry.
 ## Install from source on a fresh machine
 
 ```sh
-git clone https://github.com/drewalth/claude-xcindex.git
+git clone https://github.com/mrinaldhillon/claude-xcindex.git
 cd claude-xcindex
 make build                       # ~30s on an M-series Mac
 ./bin/xcindex-doctor             # confirm environment is ready
@@ -98,7 +99,6 @@ make build                       # ~30s on an M-series Mac
 
 ## Still stuck
 
-Open an [issue](https://github.com/drewalth/claude-xcindex/issues/new/choose)
-or a [discussion](https://github.com/drewalth/claude-xcindex/discussions).
+Open an [issue](https://github.com/mrinaldhillon/claude-xcindex/issues/new/choose).
 The bug-report template asks for the fields that diagnose most
 problems — please include the full `xcindex-doctor` output.
