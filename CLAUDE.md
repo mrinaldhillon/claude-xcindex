@@ -151,7 +151,7 @@ the session state file stays keyed on the raw CWD.
 - `agents/swift-refactor-specialist.md` — subagent for large renames, with an
   explicit `tools:` allowlist. Main session delegates here so rename work
   doesn't balloon the parent context.
-- `commands/xcindex-status.md` — `/xcindex-status` slash command.
+- `commands/xcindex-status.md` — `/xcindex:status` slash command.
 
 ## Conventions
 

@@ -13,7 +13,7 @@ to point at a specific project instead of auto-detecting from the current
 directory.
 
 If the doctor is green but Claude still isn't using the tools, check
-`/plugin` and `/xcindex-status` in a Claude Code session to confirm the
+`/plugin` and `/xcindex:status` in a Claude Code session to confirm the
 MCP server is registered.
 
 ---
@@ -24,7 +24,7 @@ Xcode writes the symbol index during builds. If you haven't built the
 project in Xcode, there's nothing for `xcindex` to read.
 
 **Fix:** open the project in Xcode and build it (Cmd+B). Or, if you
-prefer command-line, run `/xcindex-setup` in Claude Code and it will
+prefer command-line, run `/xcindex:setup` in Claude Code and it will
 build each scheme with `xcodebuild` after confirming with you.
 
 Once a build completes, `~/Library/Developer/Xcode/DerivedData/<Project>-*/Index.noindex/DataStore`
@@ -55,7 +55,7 @@ authoritative meanwhile.
    - `service/.build/release/xcindex` exists (from-source build), **or**
    - A matching asset exists at
      <https://github.com/drewalth/claude-xcindex/releases>.
-3. As a fallback, run `/xcindex-setup` — it will rebuild from source if
+3. As a fallback, run `/xcindex:setup` — it will rebuild from source if
    the binary is missing.
 
 ## Custom DerivedData location
@@ -63,7 +63,7 @@ authoritative meanwhile.
 Xcode stores a custom path in `IDECustomDerivedDataLocation`. The plugin
 reads this preference automatically, so no configuration is needed.
 
-If it's still not found, run `/xcindex-status` and it will report the
+If it's still not found, run `/xcindex:status` and it will report the
 exact path it looked in.
 
 ## A function in the source is not found

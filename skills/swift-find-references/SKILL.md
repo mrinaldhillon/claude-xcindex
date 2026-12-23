@@ -5,12 +5,9 @@ description: Find every semantic reference to a Swift or Objective-C symbol from
 
 # When to use
 
-Trigger on phrasing like "where is X called", "what uses X", "find all references
-to X", "callers of fetchUser", "who calls this", "what depends on Y", "trace the
-callers of Z", "estimate the impact of changing the signature of X". Reach for
-this skill BEFORE reading multiple files to trace a call chain and BEFORE
-editing any public API. For reading who uses a symbol, the answer is enough, and
-it names any file it has no unit for; before a rename, a deletion or a signature
+Use this before reading multiple files to trace a call chain and before editing
+any public API. For reading who uses a symbol, the answer is enough, and it
+names any file it has no unit for; before a rename, a deletion or a signature
 change, also word-search the name (uses can sit where no index looks: a comment,
 a string, a branch of `#if` not compiled, a file in no target). For broader scoping
 (sites + risks + recommended execution path) use swift-refactor-plan instead.
@@ -52,7 +49,7 @@ not written there, and is not a separate use.
 ```
 BAD:  rg "UserService" --include="*.swift"
       → 40 noisy matches, 8 full file reads, unrelated comment hits
-GOOD: find_references("UserService")
+GOOD: find_symbol("UserService"), then find_references(usr: "<its USR>")
       → 6 exact locations, 6 focused ±10-line reads
 ```
 
@@ -61,7 +58,7 @@ GOOD: find_references("UserService")
 User: "What calls `fetchUser`?"
 
 1. `find_symbol(symbolName: "fetchUser")` → USR `s:9MyApp...fetchUseryySiF`
-2. `find_references(symbolName: "fetchUser")` → 4 call sites
+2. `find_references(usr: "<USR from step 1>")` → 4 call sites
 3. Read those 4 windows. Done.
 
 # When it won't help

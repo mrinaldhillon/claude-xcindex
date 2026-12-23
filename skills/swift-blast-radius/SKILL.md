@@ -5,13 +5,9 @@ description: Compute what a Swift or Objective-C file affects from Xcode's index
 
 # When to use
 
-Trigger on phrasing like "what does this file affect", "what depends on
-AuthService.swift", "what will break if I change this", "what tests cover this
-code", "blast radius of NetworkClient.swift", "scope this refactor", "how big a
-change is this", "is it safe to edit X". Reach for this skill BEFORE editing
-any shared utility, service, manager, or model file, and BEFORE starting any
-non-trivial refactor — the result tells you the minimal set of files you
-actually need to read. For broader scoping that includes risks and a
+Use this before editing any shared utility, service, manager, or model file, and
+before starting any non-trivial refactor — the result tells you the minimal set
+of files you actually need to read. For broader scoping that includes risks and a
 recommended execution path, use swift-refactor-plan. For symbol-level (not
 file-level) impact, use swift-find-references. Skip when the file is an
 obvious leaf (a specific View or ViewModel with no callers) or the index is

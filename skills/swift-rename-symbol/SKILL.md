@@ -5,21 +5,23 @@ description: Execute a rename the user has committed to, of a Swift or Objective
 
 # When to use
 
-Trigger on phrasing like "rename X to Y", "change fetchUser to loadUser",
-"rename the AuthDelegate protocol", "go ahead and rename", "do the rename now",
-"apply the rename across the project". Use this skill only once the user has
-committed to the rename. If they're still scoping ("what would this rename
-touch", "preview the rename", "is it safe to rename X") use swift-refactor-plan
-first — it produces the plan, this skill executes it. Skip when the rename is
-local to a single file (just use Edit directly). Ranges marked red are not to
-be applied as they stand: their file changed after the index last read it, or
-the old name is not at that spot. Confirm each by reading it.
+Use this skill only once the user has committed to the rename. If they're still
+scoping it, use swift-refactor-plan first — it produces the plan, this skill
+executes it. Skip when the rename is local to a single file (just use Edit
+directly).
+
+No range of a `plan_rename` answer is applied unread. A red one's file changed
+after the index last read it, or the old name is not at that spot. A green one can
+be wrong too: the tool does not check rows the compiler generated, so `Self(...)`
+or the start of a macro call can come back green.
 
 # What this skill does
 
 Performs an index-backed rename: every reference site for the symbol's USR is
-edited, and only those sites. Same-named tokens in comments, string literals, or
-unrelated modules are left alone.
+edited, then a word search for the old name finds the real uses the index missed
+(a branch of `#if` not compiled, a file in no target), and those are edited too.
+Comments, string literals and other symbols of the same name are left alone and
+listed in the summary.
 
 The work is delegated to the **swift-refactor-specialist** subagent. The main
 session doesn't read 50 files — it gets a short summary back.
@@ -31,21 +33,30 @@ session doesn't read 50 files — it gets a short summary back.
 2. Announce: "I'll dispatch the rename to the swift-refactor-specialist."
 3. Hand the subagent: old name, new name, project path (or index store path).
 4. Review the returned summary; spot-check 2–3 representative sites if the
-   rename touched many files.
+   rename touched many files. If it says the word search was not done, do it
+   yourself: search the Swift/ObjC sources for the old name as a whole word.
 
 # What the subagent does
 
 The subagent has `find_symbol`, `find_references`, `find_definition`,
-`find_overrides`, `find_conformances`, `blast_radius`, `Read`, and `Edit`. It will:
+`find_overrides`, `find_conformances`, `blast_radius`, `plan_rename`, `status`,
+`Read`, `Edit`, and `Grep`. It will:
 
 1. `find_symbol(symbolName: "OldName")` → resolve to a USR + definition site.
 2. Confirm the USR is the right kind/module. If multiple match, return to the
    main session and ask.
 3. `find_references(usr: "<USR from step 1>")` → that symbol's occurrences. Skip rows
    marked `implicit`: the compiler generated them; they are not written in the source.
-4. `Edit` each site precisely. The definition site is handled last and may need
-   a different replacement (e.g. class header vs. body usage).
-5. Return: number of files touched, list of edited paths, anything skipped.
+   Then the same for each override and implementation, which have USRs of their own.
+4. Where the project allows it, `plan_rename(usr: "<USR from step 1>", newName: "NewName")`
+   → a list of ranges to check against step 3. Some projects deny this tool; the rename
+   does not need it.
+5. Read each site, then `Edit` it precisely where the old name stands. The definition
+   site is handled last and may need a different replacement (e.g. class header vs.
+   body usage).
+6. `Grep` for the old name as a whole word: edit the real uses the index missed.
+7. Return: number of files touched, list of edited paths, anything skipped, and
+   every place the old name still stands.
 
 # Edge cases the subagent flags
 

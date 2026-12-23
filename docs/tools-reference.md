@@ -310,7 +310,7 @@ discoverable inside the plan itself.
 
 | Tier                  | Meaning                                                      |
 | --------------------- | ------------------------------------------------------------ |
-| `green-verified`      | Indexstore and sourcekit-lsp agree — safe to auto-apply.     |
+| `green-verified`      | Indexstore and sourcekit-lsp agree. Read it before editing: implicit rows are not checked against the text. |
 | `green-indexstore`    | Indexstore-only match; LSP not consulted or returned empty.  |
 | `yellow-disagreement` | Indexstore and LSP disagree, or range end unverifiable.      |
 | `yellow-lsp-only`     | LSP found this range but indexstore didn't (macro sites).    |

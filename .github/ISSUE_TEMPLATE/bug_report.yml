@@ -62,8 +62,8 @@ body:
   - type: textarea
     id: status-output
     attributes:
-      label: `/xcindex-status` output
-      description: Run `/xcindex-status` in Claude Code and paste the full response. Redact any paths you'd rather not share.
+      label: `/xcindex:status` output
+      description: Run `/xcindex:status` in Claude Code and paste the full response. Redact any paths you'd rather not share.
       render: text
     validations:
       required: false

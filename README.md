@@ -42,14 +42,14 @@ build.
 Then, in a Swift project:
 
 ```
-/xcindex-setup
+/xcindex:setup
 ```
 
 This confirms the binary is ready, locates your Xcode project, and — with
 your confirmation — runs `xcodebuild` per scheme so the index is populated.
 Skip it if you build in Xcode yourself.
 
-Verify with `/plugin` and `/xcindex-status`. If anything looks off, run
+Verify with `/plugin` and `/xcindex:status`. If anything looks off, run
 `./bin/xcindex-doctor`.
 
 <details>
@@ -92,13 +92,13 @@ Claude: [mcp__xcindex__find_symbol → mcp__xcindex__find_references]
         Returns a focused summary instead of 8 full-file reads.
 ```
 
-`/xcindex-status` checks index freshness and reports which files have been
+`/xcindex:status` checks index freshness and reports which files have been
 edited since the last build.
 
 ### Tips
 
 - **Build first.** The index only updates when you build. After a large
-  edit, rebuild in Xcode (or via `/xcindex-setup`) before asking for
+  edit, rebuild in Xcode (or via `/xcindex:setup`) before asking for
   references — stale results are annotated, not silently wrong.
 - **Lead with the symbol.** "Where is `X` used" beats "find usages of the
   thing that fetches users" — name lookups disambiguate, USR lookups are
@@ -168,7 +168,7 @@ claude-xcindex/
 ├── service/                       # Swift MCP server
 ├── skills/                        # refactor-plan, find-refs, blast-radius, rename
 ├── agents/swift-refactor-specialist.md
-├── commands/                      # /xcindex-setup, /xcindex-status
+├── commands/                      # /xcindex:setup, /xcindex:status
 ├── hooks/                         # session-start.sh, pre-grep.sh
 ├── scripts/                       # dev-only: build.sh, fixtures, benchmarks
 └── Makefile                       # dev task runner (build, test, lint, format)
@@ -208,7 +208,7 @@ xcindex plugin
 ├── Skills          — tell Claude WHEN to use the index
 ├── Hooks           — freshness warnings + nudge Claude off grep on Swift code
 ├── Subagent        — isolated context for large renames
-├── Slash commands  — /xcindex-setup, /xcindex-status
+├── Slash commands  — /xcindex:setup, /xcindex:status
 └── Swift binary    — MCP server, queries IndexStoreDB
     ↓ (reads LMDB)
 DerivedData/Index.noindex/DataStore

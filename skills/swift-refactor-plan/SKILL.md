@@ -5,17 +5,10 @@ description: Write a plan for a Swift or Objective-C refactor, with no edits, fr
 
 # When to use
 
-Trigger on planning-flavored phrasing like "plan a rename of X", "what would
-changing X involve", "before I rename, show me what changes", "I'm thinking
-about extracting Y", "preview the rename of Z", "scope this refactor", "what
-is the impact of changing AuthService's signature", "draft a migration plan
-from old API to new", "is this rename safe", "how big a change is this". Also
-reach for this skill whenever the user is in plan-mode-style discussion about
-Swift code, even without the word "plan" — any request to understand a change
-before making it qualifies. Use BEFORE swift-rename-symbol when the user wants
-to inspect the surface first. Skip and go straight to swift-rename-symbol /
-swift-find-references when the user has clearly committed ("just do it", "go
-ahead and rename", "apply it now").
+Any request to understand a Swift change before making it qualifies, even without
+the word "plan". Use it before swift-rename-symbol when the user wants to inspect
+the surface first. Skip it and go straight to swift-rename-symbol /
+swift-find-references when the user has clearly committed.
 
 # What this skill does
 
@@ -60,11 +53,22 @@ Run only the queries that match the target shape. Skip anything irrelevant.
 1. `find_symbol(symbolName: <name>)` → resolve to a USR. If multiple results,
    pick the one matching the user's stated module/kind, or ask.
 2. `find_definition(usr: <usr from step 1>)` → confirm the definition site.
-3. `find_references(symbolName: <name>, maxResults: 200)` → every reference.
-4. If the symbol is a method or property: `find_overrides(usr: <usr from step 1>)` —
-   subclass overrides break silently if missed.
-5. If the symbol is a protocol or protocol requirement:
-   `find_conformances(usr: <usr from step 1>)` — every conformer must update.
+3. `find_references(usr: <usr from step 1>, maxResults: 200)` → every reference to
+   that one symbol. Its overrides and implementations are symbols of their own: step 4.
+4. If the symbol is a method or property, a protocol's requirement included:
+   `find_overrides(usr: <usr from step 1>)` → its direct overrides, or the
+   requirement's implementations. They break silently if missed, and so do their callers:
+   - The answer gives locations, not USRs. Match each to a `Defined at` line in step 1's
+     answer, then run steps 3 and 4 on that USR, until no new one turns up (an override
+     of an override is not in the first answer).
+   - A location that matches none is a subclass that inherits the implementation:
+     nothing is written there.
+   - If the symbol's own definition row in step 3 is marked `overrideOf`, it overrides or
+     implements another symbol, which must change too. Run `find_overrides` on the other
+     symbols of step 1 to find the one that lists it. If none does, it may be the SDK's,
+     which cannot change: say so in the plan.
+5. If the symbol is a protocol: `find_conformances(usr: <usr from step 1>)` — every
+   conformer must update.
 
 **File target:**
 
@@ -91,8 +95,10 @@ filler.
 
 ## Step 4 — Write the plan
 
-Use this exact structure so plans are skimmable and the user can act on them
-directly:
+Size the plan to the change. For a few sites, the target, the sites, and a line each
+on risks, tests and the recommended path are enough, with no headings. For a larger
+change use these sections, and leave out one that has nothing to say, except risks and
+missing tests, which are always stated:
 
 ```markdown
 ## Refactor plan: <one-line description>
@@ -153,48 +159,15 @@ that touch?"
 **You:**
 
 1. `find_symbol(symbolName: "fetchUser")` → one USR, in `MyApp.UserService`.
-2. `find_references(symbolName: "fetchUser", maxResults: 200)` → 11 sites across 6 files.
-3. `find_overrides(usr: "s:9MyApp11UserServiceC9fetchUserSiyF")` → 0 (it's a free function on the class).
+2. `find_references(usr: "s:9MyApp11UserServiceC9fetchUserSiyF", maxResults: 200)` → 4 sites in 3 files.
+3. `find_overrides(usr: "s:9MyApp11UserServiceC9fetchUserSiyF")` → 0 (no subclass overrides it).
 4. Review the role of each site (calls vs definition).
 
-```markdown
-## Refactor plan: rename `UserService.fetchUser` → `loadUser`
-
-**Target:** `s:9MyApp...fetchUserSiF` (UserService.fetchUser)
-**Type:** rename
-**Total impact:** 6 files, 11 sites
-
-### Sites by file
-
-- `Sources/UserService.swift` (2)
-  - L42 — definition
-  - L67 — internal call
-- `Sources/AuthFlow.swift` (3)
-  - L18, L24, L91 — calls
-- `Sources/ProfileViewModel.swift` (2)
-  - L33, L120 — calls
-- `Tests/UserServiceTests.swift` (3)
-  - L12, L45, L88 — calls
-- `Tests/AuthFlowTests.swift` (1)
-  - L23 — call
-
-### Covering tests
-
-- `Tests/UserServiceTests.swift`
-- `Tests/AuthFlowTests.swift`
-
-### Risks
-
-- ✓ No subclass overrides.
-- ✓ No protocol conformance — it's a concrete method.
-- ✓ Not `@objc` — no Objective-C bridging surface.
-- ✓ Tests cover both the direct method and one downstream caller.
-
-### Recommended execution
-
-Use `swift-rename-symbol` — straightforward rename, all sites are direct calls,
-test coverage is solid. Estimated subagent context: ~2k tokens.
-```
+> Renaming `UserService.fetchUser` to `loadUser` touches 4 sites in 3 files:
+> `UserService.swift` L42 (definition), `AuthFlow.swift` L18 and L24 (calls),
+> `UserServiceTests.swift` L12 (call). No notable risks: no overrides, no protocol
+> requirement, not `@objc`. `UserServiceTests` covers it. I recommend
+> `swift-rename-symbol`.
 
 "Want me to dispatch this to `swift-rename-symbol`?"
 

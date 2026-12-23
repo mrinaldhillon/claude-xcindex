@@ -33,8 +33,8 @@ Report, in this order:
        xcodebuild -project <name>.xcodeproj -scheme <scheme> -configuration Debug build
        ```
      - If the user prefers the IDE: "Open in Xcode and press Cmd+B."
-   - **No index found** — suggest `/xcindex-setup` to build from scratch,
-     or running `./bin/xcindex-doctor` for a full environment check.
+   - **No index found** — suggest `/xcindex:setup` to build from scratch,
+     or running `${CLAUDE_PLUGIN_ROOT}/bin/xcindex-doctor` for a full environment check.
 
 Be concise. Three or four short lines of prose for up-to-date; a single
 commanded-line for stale; a one-sentence remediation for missing.

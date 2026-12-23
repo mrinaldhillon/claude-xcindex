@@ -53,7 +53,7 @@ ensure_binary() {
 
     rm -f "$tmp"
     echo "[xcindex] Download failed: $url" >&2
-    echo "[xcindex] Run /xcindex-setup to build from source as a fallback." >&2
+    echo "[xcindex] Run /xcindex:setup to build from source as a fallback." >&2
     return 1
 }
 
