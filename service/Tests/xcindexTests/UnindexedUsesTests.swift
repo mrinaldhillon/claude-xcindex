@@ -54,7 +54,7 @@ struct UnindexedUsesTests {
             "Sources/Left/Left.swift": source,
             "Sources/Left/data.txt": "data\n",
             "Sources/Left/Many.swift": "struct Many {\n    static let v0 = 0\n"
-                + (0 ..< 1000).map { "    func u\($0)() -> Int { Self.v0 }\n" }.joined() + "}\n",
+                + (0 ..< 3000).map { "    func u\($0)() -> Int { Self.v0 }\n" }.joined() + "}\n",
             "Scripts/Loose.swift": "let loose: Failure? = nil\nlet member = 1, use = thing.member\n",
             // Does not parse to its end.
             "Scripts/Broken.swift": "func broken() {\n    let broken: Failure? = nil\n"
@@ -133,14 +133,11 @@ struct UnindexedUsesTests {
         #expect(try await !Self.plan("speed") { $0.kind == "instanceProperty" }.warnings.contains(.newNameInUse))
     }
 
-    /// Every such row once read all the file's rows again: 14 seconds here.
-    @Test("a type written Self a thousand times is answered at once", .timeLimit(.minutes(1)))
+    /// Every such row once read all the file's rows again: with this many the
+    /// answer did not come in three minutes. It takes well under a second.
+    @Test("a type written Self three thousand times is answered", .timeLimit(.minutes(2)))
     func manySelf() async throws {
-        _ = try Self.fixture.get() // built before the clock starts
-        let start = ContinuousClock.now
-        let plan = try await Self.plan("Many") { $0.kind == "struct" }
-        #expect(plan.ranges.count == 1)
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(try await Self.plan("Many") { $0.kind == "struct" }.ranges.count == 1)
     }
 
     @Test("a name the index accounts for everywhere gets nothing more")

@@ -11,14 +11,14 @@ extension IndexQuerier {
     func writtenColumn(of occurrence: SymbolOccurrence, sources: SourceLines) -> Int? {
         let (path, line, column) = (occurrence.location.path, occurrence.location.line, occurrence.location.utf8Column)
         let name = RenamePlanner.baseName(of: occurrence.symbol.name)
+        // `Self` is the type itself: no other symbol is written there.
         guard sources.holds(name: name, path: path, line: line, column: column) == false,
+              sources.holds(name: "Self", path: path, line: line, column: column) != true,
               fileState(path) != .stale else { return column }
         let written = sources.column(of: name, path: path, line: line, column: column)
         guard written == column else { return written }
         // The compiler's own rows stand where nothing is written.
         guard !occurrence.roles.contains(.implicit) else { return column }
-        // `Self` is the type itself: no other symbol is written there.
-        guard sources.holds(name: "Self", path: path, line: line, column: column) != true else { return column }
         let isOfAnother = names(inFile: path, sources: sources)["\(line):\(column)"]?.contains {
             sources.holds(name: $0, path: path, line: line, column: column) == true
         }

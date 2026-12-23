@@ -130,7 +130,10 @@ struct StoreKindTests {
         // the edited file answers once, at its current line, from the phone
         // store; the unedited file answers once though both stores hold it;
         // nothing is called stale.
-        #expect(refs.components(separatedBy: "/Platforms.swift:").count - 1 == 1)
+        // The Mac-only call is named apart from the rows, where it stands.
+        let parts = refs.components(separatedBy: "has no symbol at")
+        #expect(parts[0].components(separatedBy: "/Platforms.swift:").count - 1 == 1)
+        #expect(parts.last?.contains("1 more place: Sources/CanaryApp/Platforms.swift:") == true)
         #expect(refs.contains("/Platforms.swift:7:"))
         #expect(refs.components(separatedBy: "/PlatformProbe.swift:").count - 1 == 1)
         #expect(!refs.contains(Dispatcher.staleHeader))
