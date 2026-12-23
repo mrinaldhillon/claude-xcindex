@@ -63,10 +63,10 @@ final class SourceLines {
         return (index + 1, offset - lines[index].startIndex + 1)
     }
 
-    /// Whether an `=` follows on the line: a case with a raw value of its own.
-    func isAssigned(path: String, line: Int, column: Int) -> Bool {
-        let rest = text(path: path, line: line)?.dropFirst(column - 1).drop { $0 == 0x20 || $0 == 0x09 }
-        return rest?.first == UInt8(ascii: "=")
+    /// Whether the enum case at the place has a raw value of its own.
+    func hasRawValue(path: String, line: Int, column: Int) -> Bool {
+        guard text(path: path, line: line) != nil, let lines = files[path] ?? nil else { return false }
+        return parsed(path)?.hasRawValue(caseAt: lines[line - 1].startIndex + column - 1) ?? false
     }
 
     private func hasBacktick(path: String, line: Int, column: Int) -> Bool {

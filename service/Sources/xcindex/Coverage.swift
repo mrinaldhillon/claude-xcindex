@@ -141,17 +141,15 @@ enum Coverage {
     /// `targetEnvironment(…)`, and `arch(…)`. Code under them differs between
     /// the platforms the file is built for.
     static func platformConditions(_ path: String) -> Set<PlatformCondition> {
-        guard let data = FileManager.default.contents(atPath: path),
-              let text = String(data: data, encoding: .utf8) else { return [] }
-        var found = Set<PlatformCondition>()
-        for line in text.split(whereSeparator: \.isNewline) {
-            let code = line.drop { $0 == " " || $0 == "\t" }
-            guard code.hasPrefix("#if") || code.hasPrefix("#elseif") else { continue }
-            if code.contains("os(") || code.contains("canImport(") { found.insert(.system) }
-            if code.contains("targetEnvironment(") { found.insert(.environment) }
-            if code.contains("arch(") { found.insert(.architecture) }
-        }
-        return found
+        guard let data = FileManager.default.contents(atPath: path) else { return [] }
+        return Set(SwiftText(Array(data)).conditionNames.compactMap { name in
+            switch name {
+            case "os", "canImport": .system
+            case "targetEnvironment": .environment
+            case "arch": .architecture
+            default: nil
+            }
+        })
     }
 
     /// Folders under `.build` never searched for a store: dependency sources

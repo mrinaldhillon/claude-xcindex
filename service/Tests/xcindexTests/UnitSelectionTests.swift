@@ -25,6 +25,19 @@ struct UnitSelectionTests {
         }
     }
 
+    @Test("the platform conditions of a file are those of its #if lines", arguments: [
+        ("#if os(\n    iOS)\n#endif", [.system]),
+        ("let s = \"\"\"\n#if os(iOS)\n\"\"\"", []),
+        ("#if DEBUG\n#elseif arch(arm64) && targetEnvironment(simulator)\n#endif", [.architecture, .environment]),
+        ("#if canImport(UIKit)\n#endif", [.system])
+    ] as [(String, Set<PlatformCondition>)])
+    func platformConditions(source: String, conditions: Set<PlatformCondition>) throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("conditions-\(UUID().uuidString).swift")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try source.write(to: file, atomically: true, encoding: .utf8)
+        #expect(Coverage.platformConditions(file.path) == conditions)
+    }
+
     @Test("a unit older than its source does not answer beside a current one")
     func olderUnitDropped() {
         let picked = Self.select(

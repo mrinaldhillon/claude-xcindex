@@ -23,6 +23,10 @@ struct UnindexedUsesTests {
     extension URL { func appendingPathComponent(_ part: String) -> URL { self } }
     func path(_ url: URL) -> URL { url.appendingPathComponent("a") }
     func pair() -> Int { let named = (member: 1, other: 2); return named.member }
+    func generic<Failure>(_ value: Failure) -> [Failure] { [value] }
+    func inside() { struct Failure { let two = 2 }; _ = Failure().two }
+    struct Box<Failure: Error> { typealias Get = () throws(Failure) -> Int }
+    typealias Again = () throws(Failure) -> Int
 
     """
 
@@ -37,7 +41,9 @@ struct UnindexedUsesTests {
             """,
             "Sources/Left/Left.swift": source,
             "Sources/Left/data.txt": "data\n",
-            "Scripts/Loose.swift": "let loose: Failure? = nil\nlet member = 1, use = thing.member\n"
+            "Scripts/Loose.swift": "let loose: Failure? = nil\nlet member = 1, use = thing.member\n",
+            // Does not parse to its end.
+            "Scripts/Broken.swift": "func broken() {\n    let broken: Failure? = nil\n"
         ]
         for (path, text) in files {
             let file = root.appendingPathComponent(path)
@@ -76,7 +82,10 @@ struct UnindexedUsesTests {
         let plan = try await Self.plan("Failure") { $0.kind == "enum" }
         let (indexed, unindexed) = Self.places(plan)
         #expect(indexed == ["Left.swift:2", "Left.swift:4"])
-        #expect(unindexed == ["Left.swift:3", "Left.swift:4", "Left.swift:6", "Loose.swift:1"])
+        // Not at 14 to 16: a generic parameter and a local type of that name.
+        #expect(unindexed == [
+            "Broken.swift:2", "Left.swift:17", "Left.swift:3", "Left.swift:4", "Left.swift:6", "Loose.swift:1"
+        ])
         for range in plan.ranges {
             let lines = try String(contentsOfFile: range.path, encoding: .utf8).components(separatedBy: "\n")
             #expect(Array(lines[range.line - 1].utf8)[(range.column - 1) ..< (range.endColumn - 1)].elementsEqual("Failure".utf8))
@@ -117,8 +126,11 @@ struct UnindexedUsesTests {
         let parts = text.components(separatedBy: "has no symbol at")
         try #require(parts.count == 2)
         #expect(parts[0].contains("Found 2 reference(s)"))
-        for line in ["Left.swift:3:", "Left.swift:4:", "Left.swift:6:"] {
-            #expect(parts[1].contains(line))
+        for line in [3, 4, 6, 17] {
+            #expect(parts[1].contains("Left.swift:\(line):"))
+        }
+        for line in 14 ... 16 {
+            #expect(!parts[1].contains("Left.swift:\(line):"))
         }
         // The file it has not read is named by the note there was already.
         #expect(!parts[1].contains("Loose.swift:1:"))

@@ -131,6 +131,18 @@ struct RenamePlannerTests {
         #expect(refusal.reason == "invalid_identifier")
     }
 
+    @Test("a new name the parser does not take, or that is written with a mark, is refused", arguments: [
+        "_", "", "class", "repeat", "self", "Self", "Any", "nil", "init", "await", "a b", "1a", "x.y", "$x", "`class`"
+    ])
+    func refusedNames(name: String) {
+        #expect(IdentifierValidator.validate(name) != nil)
+    }
+
+    @Test("a new name the parser takes is accepted", arguments: ["café", "ünit", "async", "actor", "get", "any", "_x", "x1"])
+    func acceptedNames(name: String) {
+        #expect(IdentifierValidator.validate(name) == nil)
+    }
+
     @Test("leading underscore is allowed")
     func leadingUnderscoreAllowed() async throws {
         let fixture = try FixtureHolder.shared()
@@ -587,8 +599,8 @@ private struct StubBackend: RenamePlannerQueryBackend {
         []
     }
 
-    func occurrences(inFile _: String) -> [SymbolOccurrence] {
-        []
+    func writtenColumn(of occurrence: SymbolOccurrence, sources _: SourceLines) -> Int? {
+        occurrence.location.utf8Column
     }
 }
 

@@ -108,6 +108,7 @@ final class IndexQuerier {
     func findRefs(usrs: Set<String>, first: Set<String> = []) -> [OccurrenceResult] {
         var seen = Set<String>()
         var results: [OccurrenceResult] = []
+        let sources = SourceLines()
 
         for usr in first.intersection(usrs).sorted() + usrs.subtracting(first).sorted() {
             let occurrences = occurrences(
@@ -115,15 +116,15 @@ final class IndexQuerier {
                 roles: [.definition, .declaration, .reference, .call, .read, .write, .overrideOf]
             )
             for occ in occurrences {
-                guard !occ.location.isSystem else { continue }
-                let key = "\(occ.location.path):\(occ.location.line):\(occ.location.utf8Column)"
+                guard !occ.location.isSystem, let column = writtenColumn(of: occ, sources: sources) else { continue }
+                let key = "\(occ.location.path):\(occ.location.line):\(column)"
                 guard seen.insert(key).inserted else { continue }
                 results.append(OccurrenceResult(
                     usr: usr,
                     symbolName: occ.symbol.name,
                     path: occ.location.path,
                     line: occ.location.line,
-                    column: occ.location.utf8Column,
+                    column: column,
                     roles: occ.roles.humanReadable
                 ))
             }
@@ -312,17 +313,23 @@ final class IndexQuerier {
         let allAffected = Array(directCallerFiles.union(transitiveFiles)).sorted()
         let directDeps = directCallerFiles.sorted()
 
-        // Heuristic only: filename contains "Test" or "Spec".
-        let tests = allAffected.filter { path in
-            let name = URL(fileURLWithPath: path).lastPathComponent
-            return name.contains("Test") || name.contains("Spec")
-        }
-
         return BlastRadiusResult(
             affectedFiles: allAffected,
-            coveringTests: tests,
+            coveringTests: testFiles(among: allAffected),
             directDependents: directDeps
         )
+    }
+
+    /// Those of `paths` that hold tests: XCTest's methods, which the index
+    /// marks; Swift Testing's `@Test` and `@Suite`, read in the source, which it
+    /// does not; and any file named `Test` or `Spec`.
+    func testFiles(among paths: [String]) -> [String] {
+        let marked = Set(stores.flatMap { $0.db.unitTests() }.map(\.location.path))
+        return paths.filter { path in
+            let name = (path as NSString).lastPathComponent
+            return name.contains("Test") || name.contains("Spec") || marked.contains(path)
+                || (path.hasSuffix(".swift") && FileManager.default.contents(atPath: path).map { SwiftText(Array($0)).declaresTests } == true)
+        }
     }
 
     // MARK: - status

@@ -11,6 +11,9 @@ struct SwiftText {
         let isMember: Bool
         /// Inside an `#if`, whose code may not be compiled.
         let isConditional: Bool
+        /// Names a generic parameter, or a type declared inside a function,
+        /// that is in scope there.
+        let isLocalName: Bool
     }
 
     private let tree: SourceFileSyntax
@@ -29,9 +32,34 @@ struct SwiftText {
             Word(
                 offset: token.positionAfterSkippingLeadingTrivia.utf8Offset,
                 isMember: Self.isMember(token),
-                isConditional: Self.isConditional(token)
+                isConditional: Self.isConditional(token),
+                isLocalName: Self.isLocalName(name, at: token)
             )
         }
+    }
+
+    /// Whether the enum case named at `offset` is given a raw value.
+    func hasRawValue(caseAt offset: Int) -> Bool {
+        tree.token(at: AbsolutePosition(utf8Offset: offset))?.parent?.as(EnumCaseElementSyntax.self)?.rawValue != nil
+    }
+
+    /// Whether something in the file has Swift Testing's `@Test` or `@Suite`.
+    var declaresTests: Bool {
+        tree.tokens(viewMode: .sourceAccurate).contains { token in
+            guard token.tokenKind == .atSign, let attribute = token.parent?.as(AttributeSyntax.self) else { return false }
+            return ["Test", "Suite", "Testing.Test", "Testing.Suite"].contains(attribute.attributeName.trimmedDescription)
+        }
+    }
+
+    /// The names called in the conditions of `#if` and `#elseif`: `os`,
+    /// `canImport`, `arch` and the like.
+    var conditionNames: Set<String> {
+        let conditions = tree.tokens(viewMode: .sourceAccurate).filter { [.poundIf, .poundElseif].contains($0.tokenKind) }
+            .compactMap { $0.parent?.as(IfConfigClauseSyntax.self)?.condition }
+        return Set(conditions.flatMap { $0.tokens(viewMode: .sourceAccurate) }.filter { token in
+            guard let name = token.parent?.as(DeclReferenceExprSyntax.self) else { return false }
+            return name.parent?.as(FunctionCallExprSyntax.self)?.calledExpression.id == ExprSyntax(name).id
+        }.map(\.text))
     }
 
     /// Offsets of `label` among the labels of the call or the attribute that
@@ -108,5 +136,43 @@ struct SwiftText {
             node = current.parent
         }
         return false
+    }
+
+    /// Goes out from the token through what encloses it, to a generic parameter
+    /// `name` or a type `name` among a function body's statements. A type's own
+    /// members are left alone: the index has those.
+    private static func isLocalName(_ name: String, at token: TokenSyntax) -> Bool {
+        var node = token.parent
+        while let current = node {
+            if let generic = current.asProtocol(WithGenericParametersSyntax.self),
+               generic.genericParameterClause?.parameters.contains(where: { Self.name(of: $0.name) == name }) == true {
+                return true
+            }
+            if let statements = current.as(CodeBlockItemListSyntax.self), !isTopLevel(statements),
+               statements.contains(where: { declaresType(name, $0.item) }) {
+                return true
+            }
+            node = current.parent
+        }
+        return false
+    }
+
+    /// Whether the statements are a file's own, those of its `#if`s included.
+    private static func isTopLevel(_ statements: CodeBlockItemListSyntax) -> Bool {
+        var node = statements.parent
+        while let current = node {
+            if current.is(CodeBlockSyntax.self) || current.is(ClosureExprSyntax.self) || current.is(AccessorBlockSyntax.self) {
+                return false
+            }
+            node = current.parent
+        }
+        return true
+    }
+
+    private static func declaresType(_ name: String, _ item: CodeBlockItemSyntax.Item) -> Bool {
+        guard case .decl(let declaration) = item, let named = declaration.asProtocol(NamedDeclSyntax.self) else { return false }
+        let isType = declaration.is(StructDeclSyntax.self) || declaration.is(EnumDeclSyntax.self)
+            || declaration.is(ClassDeclSyntax.self) || declaration.is(ActorDeclSyntax.self) || declaration.is(TypeAliasDeclSyntax.self)
+        return isType && Self.name(of: named.name) == name
     }
 }

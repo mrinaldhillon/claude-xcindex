@@ -113,6 +113,44 @@ struct IndexQuerierTests {
 
     // MARK: - blastRadius
 
+    @Test("blastRadius finds tests by what a file holds, and by its name as before")
+    func coveringTests() async throws {
+        let root = FixtureBuilder.temporaryRoot.appendingPathComponent("xcindex-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = [
+            "Package.swift": """
+            // swift-tools-version: 6.0
+            import PackageDescription
+            let package = Package(name: "Lib", platforms: [.macOS(.v15)], targets: [
+                .target(name: "Lib"), .testTarget(name: "LibTests", dependencies: ["Lib"])
+            ])
+
+            """,
+            "Sources/Lib/Used.swift": "public func used() -> Int { 1 }\n",
+            "Sources/Lib/LatestTestament.swift": "func latest() -> Int { used() }\n",
+            "Tests/LibTests/Checks.swift": "import Lib\nimport Testing\n@Test func one() { #expect(used() == 1) }\n",
+            "Tests/LibTests/Old.swift": """
+            import Lib
+            import XCTest
+            final class Old: XCTestCase { func testOne() { XCTAssertEqual(used(), 1) } }
+
+            """,
+            "Tests/LibTests/Support.swift": "import Lib\n// @Test\nfunc help() -> Int { used() }\n"
+        ]
+        for (path, text) in files {
+            let file = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: file, atomically: true, encoding: .utf8)
+        }
+        let built = try FixtureBuilder.buildSPMIndex(packagePath: root, sourceDir: root, reuseScratch: nil, buildTests: true)
+        let querier = try await IndexQuerier.open(storePath: built.storePath)
+        let used = try #require(querier.findSymbol(symbolName: "used").first?.definitionPath)
+        let radius = querier.blastRadius(filePath: used)
+        func names(_ paths: [String]) -> [String] { paths.map { ($0 as NSString).lastPathComponent }.sorted() }
+        #expect(names(radius.affectedFiles) == ["Checks.swift", "LatestTestament.swift", "Old.swift", "Support.swift"])
+        #expect(names(radius.coveringTests) == ["Checks.swift", "LatestTestament.swift", "Old.swift"])
+    }
+
     @Test("blastRadius for UserService.swift surfaces dependents + tests")
     func blastRadiusIncludesDependents() async throws {
         let fixture = try FixtureHolder.shared()

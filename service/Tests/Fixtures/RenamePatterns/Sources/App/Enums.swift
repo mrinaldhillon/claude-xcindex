@@ -33,3 +33,9 @@ struct Handwritten: Decodable {
     init(from decoder: any Decoder) throws { part = try decoder.container(keyedBy: CodingKeys.self).decode(Int.self, forKey: .part) }
 }
 enum Choice: Codable { case yes, no(reason: String) }
+protocol Persisted: Codable {}
+struct Kept: Persisted { var kept = 1 }
+enum Spread: String {
+    case spread
+        = "s"
+}

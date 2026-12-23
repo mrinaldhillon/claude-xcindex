@@ -31,7 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `_name` that a macro such as `@State` makes of it.
 - `plan_rename` marks the declaration of a name that is also stored data (a
   Codable key, a raw value, a SwiftData model or property) `name_is_stored`, and
-  says how to keep older data readable.
+  says how to keep older data readable. A type that is Codable through a protocol
+  of the project's own counts.
 - `plan_rename` reads the project's Swift sources for uses the index leaves out
   (a typed error in a function type, code under an `#if` that was not compiled,
   a file in no target) and adds them, yellow, as `not_in_index`. A use in a file
@@ -39,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `find_references` of one symbol names the places where the source has the name
   and the index no symbol of it. They are found by name, not by the index, and
   kept apart from its rows.
+- `find_references` gives the column of the name after a module selector
+  (`Kit::Remote`), and a type once at `case Type.name`.
+- `blast_radius` finds covering tests by what a file holds (XCTest's methods,
+  `@Test`, `@Suite`), and by its name as before.
+- `plan_rename` refuses `_` as a new name; the Swift parser decides what a name
+  may be. An `#if` inside a string is no platform condition.
 - A green range of `plan_rename` always had the old name read at it, and covers
   its backticks. Rows the compiler generated came back green over `Self(...)`, a
   class header or a macro call; they are left out, and so is a use written

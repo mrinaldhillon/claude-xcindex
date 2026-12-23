@@ -1,5 +1,6 @@
 import Foundation
 import IndexStoreDB
+import SwiftParser
 
 // MARK: - RenamePlanner
 //
@@ -26,7 +27,7 @@ protocol RenamePlannerQueryBackend {
     func codingCounterparts(of usr: String) -> [String]
     func nameIsStored(usr: String) -> Bool
     func occurrences(ofUSR usr: String, roles: SymbolRole) -> [SymbolOccurrence]
-    func occurrences(inFile path: String) -> [SymbolOccurrence]
+    func writtenColumn(of occurrence: SymbolOccurrence, sources: SourceLines) -> Int?
 }
 
 extension IndexQuerier: RenamePlannerQueryBackend {}
@@ -244,9 +245,8 @@ extension RenamePlanner {
         for (occ, mark) in occurrences {
             guard !occ.location.isSystem else { continue }
             let (path, line) = (occ.location.path, occ.location.line)
-            let column = mark > 0 ? occ.location.utf8Column + mark : sources.column(
-                of: Self.baseName(of: occ.symbol.name), path: path, line: line, column: occ.location.utf8Column
-            )
+            guard let column = mark > 0
+                ? occ.location.utf8Column + mark : querier.writtenColumn(of: occ, sources: sources) else { continue }
             let range = buildRange(
                 occ: occ, column: column, isMarked: mark > 0, oldName: oldName, isStored: stored.contains(occ.symbol.usr)
             )
@@ -262,27 +262,12 @@ extension RenamePlanner {
                !range.reasons.contains(.fileNewerThanUnit) {
                 continue
             }
-            // A second row for `Signal` at the `nested` of `case Signal.nested`:
-            // the index has the name that is written there.
-            if range.reasons.contains(.nameNotAtRange), !range.reasons.contains(.fileNewerThanUnit),
-               isOfAnother(path: path, line: line, column: column) {
-                continue
-            }
             guard seen.insert("\(path):\(line):\(column)").inserted else { continue }
             ranges.append(range)
         }
 
         ranges.sort(by: RenameRange.locationOrder)
         return ranges
-    }
-
-    /// Whether the index has, at a place that does not hold the name looked
-    /// for, a symbol whose name does stand there.
-    private func isOfAnother(path: String, line: Int, column: Int) -> Bool {
-        querier.occurrences(inFile: path).contains {
-            $0.location.line == line && $0.location.utf8Column == column && !$0.roles.contains(.implicit)
-                && sources.holds(name: Self.baseName(of: $0.symbol.name), path: path, line: line, column: column) == true
-        }
     }
 
     /// The labels of a struct's stored properties at the calls of its
@@ -361,7 +346,7 @@ extension RenamePlanner {
         // The new name here also changes what is written as data, unless the
         // case has a raw value of its own.
         if isStored, occ.roles.contains(.definition), !(occ.symbol.kind == .enumConstant
-            && sources.isAssigned(path: path, line: line, column: endColumn)) {
+            && sources.hasRawValue(path: path, line: line, column: column)) {
             tier = .yellowDisagreement
             reasons.append(.nameIsStored)
         }
@@ -880,48 +865,21 @@ struct PlanSummary: Codable {
 // MARK: - Identifier validation
 
 enum IdentifierValidator {
-    /// Swift keywords that cannot be used as plain identifiers.
-    /// Contextual keywords (async, await, throws) are admissible as names
-    /// with backticks; we reject them here to avoid surprising the user.
-    private static let keywords: Set<String> = [
-        "associatedtype", "class", "deinit", "enum", "extension",
-        "fileprivate", "func", "import", "init", "inout", "internal",
-        "let", "open", "operator", "private", "precedencegroup",
-        "protocol", "public", "rethrows", "static", "struct", "subscript",
-        "typealias", "var",
-        "break", "case", "catch", "continue", "default", "defer", "do",
-        "else", "fallthrough", "for", "guard", "if", "in", "repeat",
-        "return", "switch", "throw", "throws", "try", "while",
-        "Any", "as", "await", "false", "is", "nil", "self", "Self",
-        "super", "true"
-    ]
-
-    /// Returns nil if `name` is a valid Swift identifier for rename use,
+    /// Returns nil if `name` can be put in place of another name as it is,
     /// otherwise a short human-readable reason suitable for the refusal
-    /// message.
+    /// message. The Swift parser decides what an identifier is. Names it takes
+    /// that are written with a mark (backticks, a macro's `$`) are not plain
+    /// ones, and a call of `await` reads as the keyword.
     static func validate(_ name: String) -> String? {
         if name.isEmpty {
             return "empty identifier"
         }
-        if keywords.contains(name) {
-            return "'\(name)' is a Swift keyword"
+        if let mark = name.first(where: { $0 == "`" || $0 == "$" }) {
+            return "'\(mark)' is not valid in an identifier"
         }
-
-        guard let first = name.unicodeScalars.first else { return "empty identifier" }
-        let letters = CharacterSet.letters
-        let digits = CharacterSet.decimalDigits
-
-        if !(letters.contains(first) || first == "_") {
-            return "identifier must start with a letter or underscore, got '\(name.prefix(1))'"
+        guard name != "await", name.isValidSwiftIdentifier(for: .variableName) else {
+            return "'\(name)' is a Swift keyword, or not an identifier"
         }
-
-        for scalar in name.unicodeScalars.dropFirst() {
-            let valid = letters.contains(scalar) || digits.contains(scalar) || scalar == "_"
-            if !valid {
-                return "'\(scalar)' is not valid in an identifier"
-            }
-        }
-
         return nil
     }
 }

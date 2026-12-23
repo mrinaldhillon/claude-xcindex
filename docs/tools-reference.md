@@ -168,8 +168,8 @@ depend on it:
   in the target.
 - **Transitive callers.** One hop — files that call into direct
   dependents.
-- **Covering tests.** The subset of affected files whose names
-  contain `Test` or `Spec`.
+- **Covering tests.** The affected files that hold an XCTest method, a
+  `@Test` or a `@Suite`, or whose names contain `Test` or `Spec`.
 
 Use before editing a shared utility to know which tests to run and
 which files to re-read.
@@ -371,9 +371,10 @@ was classified. Known codes:
   is yellow, and stays so when LSP agrees.
 - `memberwise_label` — a stored property's label at a call of the struct's
   memberwise initializer, read in the source: the index does not always hold it.
-- `name_is_stored` — the declaration of a name that is also data: a Codable
-  property without `CodingKeys`, a `String` or Codable case without a raw
-  value, a SwiftData model or its property. Renamed alone, the code builds and
+- `name_is_stored` — the declaration of a name that is also data: a property
+  without `CodingKeys` of a type that is Codable, itself or through a protocol,
+  a `String` or Codable case without a raw value, a SwiftData model or its
+  property. Renamed alone, the code builds and
   older data no longer reads; keep the old name as a raw value, a coding key or
   `@Attribute(originalName:)`.
 - `not_in_index` — found by reading the project's Swift sources, at a place

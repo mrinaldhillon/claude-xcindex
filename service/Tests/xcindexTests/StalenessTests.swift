@@ -55,6 +55,24 @@ struct StalenessTests {
         #expect(status.contains("/CanaryApp/UserService.swift"))
     }
 
+    @Test("rows in a file changed since the index read it stay where the index has them")
+    func rowsOfStaleFile() async throws {
+        let package = try FixtureBuilder.copyCanaryPackage()
+        defer { try? FileManager.default.removeItem(at: package) }
+        let sources = package.appendingPathComponent("Sources/CanaryApp")
+        let built = try FixtureBuilder.buildSPMIndex(packagePath: package, sourceDir: sources, reuseScratch: nil)
+        defer { built.cleanup() }
+        let querier = try await IndexQuerier.open(storePath: built.storePath)
+        func rows() -> [String] {
+            querier.findRefs(symbolName: "UserService").map { "\($0.path):\($0.line):\($0.column)" }
+        }
+        let before = rows()
+        try #require(before.contains { $0.contains("UserService.swift") })
+        let file = sources.appendingPathComponent("UserService.swift")
+        try ("// moved down\n" + String(contentsOf: file, encoding: .utf8)).write(to: file, atomically: true, encoding: .utf8)
+        #expect(rows() == before)
+    }
+
     @Test("once the index catches up the file is no longer named")
     func rebuildClearsNote() async throws {
         let package = try FixtureBuilder.copyCanaryPackage()

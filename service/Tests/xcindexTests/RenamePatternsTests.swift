@@ -16,6 +16,8 @@ struct RenamePatternsTests {
         /// `File.swift name` of each symbol, and its plan.
         var plans: [(symbol: String, plan: RenamePlan)] = []
         var buildErrors: [String] = []
+        /// `File.swift:line:column` of the written rows find_references gives a type.
+        var references: [String: [String]] = [:]
     }
 
     static let fixture = FixtureBuilder.canaryAppDir.deletingLastPathComponent().appendingPathComponent("RenamePatterns")
@@ -56,6 +58,11 @@ struct RenamePatternsTests {
                     plan.refusal == nil ? UnindexedUses.adding(to: plan, querier: querier, root: root.path) : plan
                 ))
             }
+        }
+        for name in ["Remote", "Signal"] {
+            let usrs = Set(querier.findSymbol(symbolName: name).map(\.usr))
+            outcome.references[name] = querier.findRefs(usrs: usrs).filter { !$0.roles.contains("implicit") }
+                .map { "\(($0.path as NSString).lastPathComponent):\($0.line):\($0.column)" }
         }
         let renamed = try copy(fixture, "renamed")
         try apply(outcome.plans.map(\.plan), from: root.path, to: renamed.path)
@@ -112,6 +119,15 @@ struct RenamePatternsTests {
         }
     }
 
+    @Test("find_references gives each use once, where the name is written")
+    func references() async throws {
+        let references = try await Self.outcome.value.references
+        // `Kit::Remote`, twice: at `Remote`, not at `Kit`.
+        #expect(references["Remote"]?.filter { $0.hasPrefix("Text.swift:15:") } == ["Text.swift:15:22", "Text.swift:15:36"])
+        // `case Signal.nested`: the index has a second row at `nested`.
+        #expect(references["Signal"]?.filter { $0.hasPrefix("Enums.swift:16:") } == ["Enums.swift:16:10"])
+    }
+
     @Test("what is refused, and why: parameters apart, only names that cannot be another")
     func refusals() async throws {
         var refused: [String: Set<String>] = [:]
@@ -158,16 +174,15 @@ struct RenamePatternsTests {
                 "Enums.swift part at Enums.swift:32", "Enums.swift yes at Enums.swift:35",
                 "Enums.swift no(reason:) at Enums.swift:35", "Wrappers.swift Record at Wrappers.swift:62",
                 "Wrappers.swift heading at Wrappers.swift:63", "Wrappers.swift children at Wrappers.swift:64",
-                "Wrappers.swift Leaflet at Wrappers.swift:67", "Wrappers.swift size at Wrappers.swift:67"
+                "Wrappers.swift Leaflet at Wrappers.swift:67", "Wrappers.swift size at Wrappers.swift:67",
+                "Enums.swift kept at Enums.swift:37"
             ],
             "yellow-disagreement objc_bridge": [
                 "CBridge.h BridgeShade at CBridge.h:8", "CBridge.m bridge_named at Bridged.swift:15", "CBridge.m sumOf:with: at Bridged.swift:17",
                 "CBridge.h BridgeShadeLight at Bridged.swift:17", "CBridge.h BridgeShadeDark at Bridged.swift:16"
             ],
-            // `Local` is another type of that name, inside a function.
             "yellow-disagreement not_in_index": [
-                "Conformances.swift Local at Functions.swift:49", "Conformances.swift Local at Functions.swift:51",
-                "Conformances.swift Local at Functions.swift:52", "Properties.swift Store at Properties.swift:64",
+                "Properties.swift Store at Properties.swift:64",
                 "Properties.swift amount at Properties.swift:64", "Types.swift Outer at Properties.swift:65",
                 "Types.swift Inner at Properties.swift:65", "Types.swift Failure at Types.swift:38",
                 "Types.swift Failure at Types.swift:41", "Types.swift Failure at Types.swift:43",

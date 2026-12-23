@@ -25,6 +25,18 @@ struct StoredNamesTests {
     func uses(_ p: Plain, _ k: Keyed, _ s: Saved) -> Int { _ = (Raw.slow, Raw.fast, Count.one, Shape.round, s.title); return p.first + k.word + k.other }
     struct Apart { var far: Int }
     extension Apart: Codable { enum CodingKeys: String, CodingKey { case far } }
+    protocol Persisted: Codable {}
+    protocol Deeper: Persisted {}
+    struct Kept: Persisted { var kept: Int }
+    struct Deep: Deeper { var deep: Int }
+    typealias Wire = Codable & Sendable
+    struct Wired: Wire { var wired: Int }
+    enum Spread: String {
+        case spread
+            = "s"
+        case noted /* why */ = "n"
+    }
+    enum Own { protocol Codable {}; struct Fake: Own.Codable { var fake: Int } }
 
     """
 
@@ -63,7 +75,8 @@ struct StoredNamesTests {
 
     @Test("a name that is stored is marked at its declaration", arguments: [
         ("first", "instanceProperty", 2), ("seen", "instanceProperty", 2), ("slow", "enumCase", 6),
-        ("late", "instanceProperty", 7), ("round", "enumCase", 11), ("title", "instanceProperty", 12), ("Saved", "class", 12)
+        ("late", "instanceProperty", 7), ("round", "enumCase", 11), ("title", "instanceProperty", 12), ("Saved", "class", 12),
+        ("kept", "instanceProperty", 18), ("deep", "instanceProperty", 19), ("wired", "instanceProperty", 21)
     ])
     func stored(name: String, kind: String, line: Int) async throws {
         #expect(try await Self.storedLines(Self.plan(name, kind: kind)) == [line])
@@ -71,7 +84,8 @@ struct StoredNamesTests {
 
     @Test("a name that is not stored is not marked", arguments: [
         ("label", "instanceProperty"), ("skipped", "instanceProperty"), ("fast", "enumCase"),
-        ("loose", "instanceProperty"), ("one", "enumCase"), ("Plain", "struct")
+        ("loose", "instanceProperty"), ("one", "enumCase"), ("Plain", "struct"),
+        ("spread", "enumCase"), ("noted", "enumCase"), ("fake", "instanceProperty")
     ])
     func notStored(name: String, kind: String) async throws {
         #expect(try await Self.storedLines(Self.plan(name, kind: kind)).isEmpty)

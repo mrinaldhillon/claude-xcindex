@@ -6,7 +6,10 @@ import IndexStoreDB
 /// compiler's own encoding code is not in the index, so this goes by what a
 /// type inherits from and what it declares.
 extension IndexQuerier {
-    private static let codable: Set<String> = ["Codable", "Encodable", "Decodable"]
+    /// The standard library's, by USR: Encodable and Decodable (Codable is the
+    /// two), String and CodingKey. A type of the project's may share the name.
+    private static let codable: Set<String> = ["s:SE", "s:Se"]
+    private static let namedByCase: Set<String> = codable.union(["s:SS", "s:s9CodingKeyP"])
 
     /// The coding key of the property `usr`, or the property of the coding key
     /// `usr`: the compiler pairs them by name, so they are renamed together.
@@ -36,9 +39,9 @@ extension IndexQuerier {
         case .instanceProperty:
             guard !isComputed(symbol.symbol.usr) else { return false }
             return isSavedModel(parent.usr)
-                || (!bases(of: parent.usr).isDisjoint(with: Self.codable) && codingKeys(of: parent.usr) == nil)
+                || (!baseUSRs(of: parent.usr).isDisjoint(with: Self.codable) && codingKeys(of: parent.usr) == nil)
         case .enumConstant:
-            return !bases(of: parent.usr).isDisjoint(with: Self.codable.union(["String", "CodingKey"]))
+            return !baseUSRs(of: parent.usr).isDisjoint(with: Self.namedByCase)
         default:
             return false
         }
@@ -67,10 +70,20 @@ extension IndexQuerier {
         declarations(of: usr).flatMap { occurrences(relatedToUSR: $0, roles: [.childOf]) }
     }
 
-    /// The names of what the type inherits from or conforms to where it is
-    /// declared, and in its extensions.
-    private func bases(of usr: String) -> Set<String> {
-        Set(declarations(of: usr).flatMap { occurrences(relatedToUSR: $0, roles: [.baseOf]) }.map(\.symbol.name))
+    /// What the type conforms to or inherits from, where it is declared and in
+    /// its extensions, and what the protocols among them inherit from in turn.
+    /// A superclass is not followed: a subclass's own properties are encoded
+    /// only by code it writes.
+    private func baseUSRs(of usr: String) -> Set<String> {
+        var found: Set<String> = []
+        var pending = [usr]
+        while let next = pending.popLast() {
+            let bases = declarations(of: next).flatMap { occurrences(relatedToUSR: $0, roles: [.baseOf]) }.map(\.symbol)
+            for base in bases where found.insert(base.usr).inserted && base.kind == .protocol {
+                pending.append(base.usr)
+            }
+        }
+        return found
     }
 
     /// The cases of the type's `CodingKeys`; nil when it declares none.
@@ -88,7 +101,7 @@ extension IndexQuerier {
     /// A property with a getter written in the source.
     private func isComputed(_ usr: String) -> Bool {
         occurrences(relatedToUSR: usr, roles: [.accessorOf]).contains {
-            $0.symbol.name.hasPrefix("getter:") && $0.roles.contains(.definition) && !$0.roles.contains(.implicit)
+            $0.symbol.subKind == .accessorGetter && $0.roles.contains(.definition) && !$0.roles.contains(.implicit)
         }
     }
 }

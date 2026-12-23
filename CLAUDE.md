@@ -68,7 +68,8 @@ The source tree:
   symbols renamed together, and a tier and reasons per range. Its helpers:
   `SourceLines.swift` (reads the source at a range) and `SwiftText.swift` (parses
   it with swift-syntax, for a label or a word), `StoredNames.swift` (names that
-  are also data),
+  are also data), `WrittenPlace.swift` (the column where an index row's name
+  stands, shared with `find_references`),
   `UnindexedUses.swift` (uses the index leaves out), `RenameRefusal.swift`. The
   patterns it is tested on are in `docs/rename-patterns.md`; a new one goes into
   `Tests/Fixtures/RenamePatterns` first.

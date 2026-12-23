@@ -33,7 +33,7 @@ enum UnindexedUses {
         let sources = SourceLines()
         return Coverage.files(Coverage.swiftSources(under: root), mentioning: name).flatMap { path -> [Place] in
             let words = sources.words(name, path: path).filter { _, word in
-                isType || (word.isMember && (word.isConditional || querier.fileState(path) == .noUnit))
+                isType ? !word.isLocalName : (word.isMember && (word.isConditional || querier.fileState(path) == .noUnit))
             }.map(\.place)
             guard !words.isEmpty else { return [] }
             let known = querier.places(of: name, in: path)

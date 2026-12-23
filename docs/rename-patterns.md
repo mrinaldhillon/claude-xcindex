@@ -36,12 +36,13 @@ package first, and is fixed after.
 
 | Pattern | Reason in the plan |
 | --- | --- |
-| Codable properties and cases, `String` cases without a raw value, SwiftData models and properties | `name_is_stored` |
+| Codable properties and cases (also through a protocol of the project's own), `String` cases without a raw value, SwiftData models and properties | `name_is_stored` |
 | Code under an `#if` that was not built, a typed error in a function type | `not_in_index` |
 | A name Swift gives differently from C or Objective-C; an Objective-C enum, whose name decides its cases' | `objc_bridge` |
 
 `not_in_index` places are found by name, so one can be another symbol of the
-same name: read each before editing it.
+same name: read each before editing it. A generic parameter, or a type declared
+inside a function, of that name is told apart and left out.
 
 ## Refused
 
