@@ -201,13 +201,19 @@ Releases are cut on a maintainer's Mac with `make release`
 1. It clones origin's `main` into a temporary directory, so the release sees
    only this fork's tags and the binary is built from the released commit.
 2. It runs `scripts/ci.sh` there, external fixtures included.
-3. It builds the arm64 release binary and signs it ad hoc.
+3. It builds the arm64 release binary, strips the names of internal functions
+   from it, signs it ad hoc, and checks that it starts and stops
+   (`scripts/build-release-binary.sh`, which also runs on its own).
 4. semantic-release analyzes the commits since the last tag. If any
-   `feat:` / `fix:` / `feat!:` commits exist, it sets `plugin.json`'s
-   version, commits and tags it, and creates the GitHub release.
+   `feat:` / `fix:` / `feat!:` commits exist, it sets the version in
+   `plugin.json` and `Version.swift`, builds the binary again with it, commits
+   and tags, and creates the GitHub release.
 5. The script uploads the binary as the release's `xcindex` asset and
    checks GitHub's digest of it against the local one. The `bin/run`
    launcher's `/releases/latest/download/` URL then resolves to it.
+   `xcindex.dSYM.zip` goes with it: the names stripped from that binary, to
+   read a crash report with
+   (`atos -o xcindex.dSYM/Contents/Resources/DWARF/xcindex -arch arm64 -l <load address> <address>`).
 
 To preview what the next release will contain:
 

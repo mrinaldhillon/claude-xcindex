@@ -13,14 +13,15 @@
 #   1. preconditions: gh signed in, npx on PATH, Apple silicon, Xcode 27.3+
 #   2. clone origin's main into a temporary directory
 #   3. scripts/ci.sh in the clone, external fixtures included
-#   4. build the arm64 release binary and sign it ad hoc
+#   4. scripts/build-release-binary.sh: the arm64 binary, stripped and signed ad
+#      hoc, and its debug names; both hold no path of this Mac's user
 #   5. semantic-release (pinned versions): picks the version from the
-#      Conventional Commits since the last tag, rewrites plugin.json
-#      (scripts/set-plugin-version.sh), commits, tags, pushes, and creates the
-#      GitHub release
-#   6. when a version was published: upload the binary as the release's
-#      `xcindex` asset (the file bin/run downloads) and check that GitHub's
-#      digest of it matches the local one
+#      Conventional Commits since the last tag, writes it into plugin.json and
+#      Version.swift (scripts/set-plugin-version.sh), repeats step 4 with it,
+#      commits, tags, pushes, and creates the GitHub release
+#   6. when a version was published: upload `xcindex` (the file bin/run
+#      downloads) and `xcindex.dSYM.zip` (to read crash reports with), and check
+#      that GitHub's digests match the local ones
 #
 # Usage:
 #   scripts/release.sh             release, if the commits call for one
@@ -51,6 +52,7 @@ done
 
 WORK="$(mktemp -d "${TMP%/}/xcindex-release-XXXXXX")"
 LOG="$WORK/release.log"
+ASSETS="$WORK/repo/service/.build/release-assets"
 : > "$LOG"
 if [[ "$KEEP" == no ]]; then
     # The log outlives the clone: move it next to the work directory first.
@@ -107,17 +109,25 @@ clone() {
     echo "tags: $(git -C "$WORK/repo" tag --sort=-v:refname | head -3 | tr '\n' ' ')"
 }
 
+# step() runs these with errexit off: each command that can fail says so.
 build_binary() {
-    local bin_dir binary archs
-    (cd "$WORK/repo/service" && swift build -c release)
-    bin_dir=$(cd "$WORK/repo/service" && swift build -c release --show-bin-path)
-    binary="$bin_dir/xcindex"
-    archs=$(lipo -archs "$binary")
-    [[ "$archs" == arm64 ]] || { echo "expected an arm64-only binary, got: $archs"; return 1; }
-    codesign -s - --force --options runtime "$binary"
-    codesign -dvv "$binary" 2>&1
-    cp "$binary" "$WORK/xcindex"
-    echo "sha256 $(shasum -a 256 "$WORK/xcindex" | cut -d' ' -f1)"
+    "$WORK/repo/scripts/build-release-binary.sh" || return 1
+    no_personal_paths
+}
+
+# The release is public. A build in the clone names only temporary folders; a
+# path in the user's home folder would publish their account's name.
+no_personal_paths() {
+    local file
+    [[ -f "$ASSETS/xcindex" ]] || { echo "$ASSETS/xcindex is missing"; return 1; }
+    unzip -qo "$ASSETS/xcindex.dSYM.zip" -d "$WORK/dsym" || return 1
+    while IFS= read -r file; do
+        if LC_ALL=C grep -aqF "$HOME/" "$file"; then
+            echo "$file holds a path in $HOME"
+            return 1
+        fi
+    done < <(find "$ASSETS/xcindex" "$WORK/dsym" -type f)
+    rm -rf "$WORK/dsym"
 }
 
 semantic_release() {
@@ -135,14 +145,18 @@ semantic_release() {
 }
 
 upload() {
-    local tag="$1" local_digest remote_digest
-    gh release upload "$tag" "$WORK/xcindex" -R "$REPO" --clobber
-    local_digest="sha256:$(shasum -a 256 "$WORK/xcindex" | cut -d' ' -f1)"
-    remote_digest=$(gh api "repos/${REPO}/releases/tags/${tag}" \
-        --jq '.assets[] | select(.name == "xcindex") | .digest')
-    echo "local $local_digest"
-    echo "github $remote_digest"
-    [[ "$remote_digest" == "$local_digest" ]] || { echo "uploaded digest differs"; return 1; }
+    local tag="$1" name local_digest remote_digest
+    no_personal_paths || return 1
+    gh release upload "$tag" "$ASSETS/xcindex" "$ASSETS/xcindex.dSYM.zip" -R "$REPO" --clobber \
+        || return 1
+    for name in xcindex xcindex.dSYM.zip; do
+        local_digest="sha256:$(shasum -a 256 "$ASSETS/$name" | cut -d' ' -f1)"
+        remote_digest=$(gh api "repos/${REPO}/releases/tags/${tag}" \
+            --jq ".assets[] | select(.name == \"$name\") | .digest")
+        echo "$name local $local_digest"
+        echo "$name github $remote_digest"
+        [[ "$remote_digest" == "$local_digest" ]] || { echo "uploaded digest differs"; return 1; }
+    done
 }
 
 step preconditions preconditions

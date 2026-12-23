@@ -10,6 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-23
+
+### Fixed
+- The server no longer crashes when it is told to stop (`SIGTERM` or
+  `SIGINT`). Its work was already saved by then, but each time left a crash
+  report, and the last check for helper processes still running was skipped.
+- The server reports the plugin's version. It had said 2.0.0 since that
+  release.
+
+### Changed
+- The binary to download is 14 MB instead of 40 MB: the names of internal
+  functions are stripped from it. They come with the release as
+  `xcindex.dSYM.zip`, to read a crash report with.
+
 ## [3.0.0] - 2026-12-23
 
 ### Removed

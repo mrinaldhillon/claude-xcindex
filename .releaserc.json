@@ -12,14 +12,14 @@
     [
       "@semantic-release/exec",
       {
-        "prepareCmd": "./scripts/set-plugin-version.sh ${nextRelease.version}",
+        "prepareCmd": "./scripts/set-plugin-version.sh ${nextRelease.version} && env -u GITHUB_TOKEN ./scripts/build-release-binary.sh",
         "publishCmd": "echo ${nextRelease.version} > .release-version"
       }
     ],
     [
       "@semantic-release/git",
       {
-        "assets": [".claude-plugin/plugin.json"],
+        "assets": [".claude-plugin/plugin.json", "service/Sources/xcindex/Version.swift"],
         "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"
       }
     ],
