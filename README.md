@@ -75,7 +75,7 @@ The launcher detects the from-source build at
 
 ## Usage
 
-The skills trigger automatically based on what you ask — no special syntax.
+The skill triggers automatically based on what you ask — no special syntax.
 
 - "Where is `UserService` used?"
 - "What calls `fetchUser`?"
@@ -103,8 +103,8 @@ edited since the last build.
 - **Lead with the symbol.** "Where is `X` used" beats "find usages of the
   thing that fetches users" — name lookups disambiguate, USR lookups are
   authoritative.
-- **Use it for renames.** Rename requests delegate to a subagent with
-  isolated context, so large renames don't bloat your main session.
+- **Use it before a rename.** The answer covers every override and
+  implementation, and says which uses the index cannot see. Build afterwards.
 
 ## MCP tools
 
@@ -118,20 +118,17 @@ Exposed under `mcp__xcindex__*` (project-level `.mcp.json` install) or
 | `find_symbol` | Name → candidate USRs with kind and defining file. |
 | `find_references` | Occurrences with file, line, column, role: by `usr` for one symbol, or by name grouped by symbol. |
 | `find_definition` | The canonical definition site. |
-| `find_overrides` | All overriding implementations of a method. |
+| `find_overrides` | Every override or implementation of a method, at every level, and what it overrides itself. |
 | `find_conformances` | All types conforming to a protocol. |
 | `blast_radius` | Minimal set of files affected by editing a file. |
 | `status` | Index freshness, DerivedData path, last-build timestamp. |
 | `plan_rename` | Semantic rename plan tiered by confidence — see [docs/tools-reference.md](docs/tools-reference.md#tiers) for tier definitions, or [docs/coverage.md](docs/coverage.md) for what each pinned fixture surfaces. |
 
-## Skills & hooks
+## Skill & hooks
 
-- **`swift-refactor-plan`** — triggers on "plan a rename / what would changing X involve?". Produces a written refactor plan (sites, risks, recommended execution path) without making any edits.
-- **`swift-find-references`** — triggers on "where is X used?". Steers Claude off grep.
-- **`swift-blast-radius`** — triggers on "what does this file affect?". Skips shotgun reads.
-- **`swift-rename-symbol`** — triggers on committed rename requests. Delegates to a subagent so the main context doesn't balloon.
+- **`swift-symbols`** — how to read the index's answers and what they leave out, for finding uses, planning a refactor, renaming, changing a signature or deleting code.
 - **`SessionStart` hook** — reports index freshness up front.
-- **`PreToolUse` hook** (Grep) — when Claude is about to grep Swift/ObjC source (`*.swift`/`*.m`/`*.mm` glob, `type: swift`, or a Swift file path), injects a one-line reminder that the semantic xcindex tools and skills exist. Non-blocking — the Grep proceeds either way; free-text searches (TODOs, log messages) are unaffected.
+- **`PreToolUse` hook** (Grep) — when Claude is about to grep Swift/ObjC source (`*.swift`/`*.m`/`*.mm` glob, `type: swift`, or a Swift file path), injects a one-line reminder that the semantic xcindex tools and skill exist. Non-blocking — the Grep proceeds either way; free-text searches (TODOs, log messages) are unaffected.
 
 ## Troubleshooting
 
@@ -166,8 +163,7 @@ claude-xcindex/
 ├── .mcp.json                      # MCP server registration
 ├── bin/run                        # launcher
 ├── service/                       # Swift MCP server
-├── skills/                        # refactor-plan, find-refs, blast-radius, rename
-├── agents/swift-refactor-specialist.md
+├── skills/swift-symbols/          # how to read the index, and what it leaves out
 ├── commands/                      # /xcindex:setup, /xcindex:status
 ├── hooks/                         # session-start.sh, pre-grep.sh
 ├── scripts/                       # dev-only: build.sh, fixtures, benchmarks
@@ -205,9 +201,8 @@ the mental model (freshness, DerivedData resolution, USR-first lookups) in
 Claude Code
     ↓ (MCP over stdio)
 xcindex plugin
-├── Skills          — tell Claude WHEN to use the index
+├── Skill           — how to read the index, and what it leaves out
 ├── Hooks           — freshness warnings + nudge Claude off grep on Swift code
-├── Subagent        — isolated context for large renames
 ├── Slash commands  — /xcindex:setup, /xcindex:status
 └── Swift binary    — MCP server, queries IndexStoreDB
     ↓ (reads LMDB)
@@ -258,7 +253,7 @@ Where `xcindex` sits relative to the closest neighbours:
 | | `xcindex` | [`block/xcode-index-mcp`](https://github.com/block/xcode-index-mcp) | [SwiftLens](https://github.com/swiftlens/swiftlens) |
 |---|---|---|---|
 | Backend | `indexstore-db` (direct) | `indexstore-db` (direct) | SourceKit-LSP |
-| Packaging | Claude Code plugin (skills + hooks + subagent) | Raw MCP server | Raw MCP server |
+| Packaging | Claude Code plugin (skill + hooks) | Raw MCP server | Raw MCP server |
 | Runtime | Native Swift binary | Python (`uv`) + Swift service | Python 3.10+ |
 | MCP tools | 7 (find_symbol, find_references, find_definition, find_overrides, find_conformances, blast_radius, status) | 4 (load_index, symbol_occurrences, get_occurrences, search_pattern) | 15 (single-file analysis + cross-file refs/defs) |
 | Overrides / conformances | Yes | No | No |

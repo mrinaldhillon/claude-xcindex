@@ -150,8 +150,9 @@ checklist.
 
 Optional but usually expected:
 
-- A skill under `skills/<tool-name>/SKILL.md` to train Claude on when
-  to reach for the tool.
+- When and how to use the tool goes in its own description. Add to
+  `skills/swift-symbols/SKILL.md` only what the description and the answer
+  cannot say.
 - CHANGELOG `[Unreleased]` entry.
 
 ## Pull requests

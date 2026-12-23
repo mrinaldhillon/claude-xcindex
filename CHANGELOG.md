@@ -10,6 +10,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Removed
+- **Breaking:** the skills `swift-find-references`, `swift-blast-radius`,
+  `swift-refactor-plan` and `swift-rename-symbol`, and the subagent
+  `swift-refactor-specialist`. One skill, `swift-symbols`, holds what the
+  tools' own descriptions and answers cannot say. A large rename can go to a
+  general subagent, which can also build.
+
+### Fixed
+- `find_overrides` follows overrides at every level, where it stopped at the
+  first, and prints each one's USR. It gives an inherited implementation where
+  it is written, not the class that inherits it, and also lists what the symbol
+  itself overrides or implements.
+- `plan_rename` covers the whole family, whichever member it starts from: every
+  override and implementation, and what they override or implement. It refuses
+  when one of them is the SDK's or a dependency's
+  (`overrides_symbol_outside_project`).
+- A green range of `plan_rename` always had the old name read at it. Rows the
+  compiler generated came back green over `Self(...)`, a class header or a
+  macro call; they are left out. `init`, `subscript`, an operator and the like
+  are yellow (`name_not_checked`), even when sourcekit-lsp agrees. A longer name
+  that begins with the old one (`ThingBase` for `Thing`) is no longer a match.
+
 From the feedback on mrinaldhillon/ios-kit#53 and ios-kit 0.64.2, whose
 language server now indexes local packages for the iPhone beside the older
 Mac store.

@@ -6,8 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A Claude Code plugin that wraps Xcode's pre-built SourceKit symbol index
 (`indexstore-db`) as MCP tools so Claude can do semantic Swift/ObjC symbol
-lookups instead of textual `grep`. Ships an MCP server, skills, hooks, a
-subagent, and a slash command. See `README.md` for user-facing docs.
+lookups instead of textual `grep`. Ships an MCP server, a skill, hooks, and
+two slash commands. See `README.md` for user-facing docs.
 
 ## Build & run
 
@@ -145,12 +145,10 @@ the session state file stays keyed on the raw CWD.
 - `.mcp.json` — MCP server registration; uses `${CLAUDE_PLUGIN_ROOT}` so paths
   resolve wherever Claude Code installs the plugin.
 - `hooks/hooks.json` — declares the `SessionStart` and `PreToolUse` (Grep) hooks.
-- `skills/*/SKILL.md` — frontmatter `description` is what Claude scans to
-  decide whether to load a skill; this is the load-bearing trigger, not the
-  body.
-- `agents/swift-refactor-specialist.md` — subagent for large renames, with an
-  explicit `tools:` allowlist. Main session delegates here so rename work
-  doesn't balloon the parent context.
+- `skills/swift-symbols/SKILL.md` — the one skill. Its frontmatter
+  `description` is what Claude scans to decide whether to load it; that is the
+  load-bearing trigger, not the body. The body holds only what a tool's
+  description or answer cannot say; prefer fixing the tool to adding text here.
 - `commands/xcindex-status.md` — `/xcindex:status` slash command.
 
 ## Conventions
