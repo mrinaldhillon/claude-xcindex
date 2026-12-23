@@ -311,4 +311,8 @@ private struct DefinitionOnlyBackend: RenamePlannerQueryBackend {
     func occurrences(ofUSR _: String, roles _: SymbolRole) -> [SymbolOccurrence] {
         []
     }
+
+    func occurrences(inFile _: String) -> [SymbolOccurrence] {
+        []
+    }
 }

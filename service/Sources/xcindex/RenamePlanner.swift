@@ -26,6 +26,7 @@ protocol RenamePlannerQueryBackend {
     func codingCounterparts(of usr: String) -> [String]
     func nameIsStored(usr: String) -> Bool
     func occurrences(ofUSR usr: String, roles: SymbolRole) -> [SymbolOccurrence]
+    func occurrences(inFile path: String) -> [SymbolOccurrence]
 }
 
 extension IndexQuerier: RenamePlannerQueryBackend {}
@@ -176,12 +177,31 @@ extension RenamePlanner {
     /// written at its uses (`init`, `subscript`) or takes no identifier in its
     /// place (an operator), or a parameter, of whose uses the index holds some.
     private func unrenameableReason(usr: String, name: String) -> RefusalReason? {
+        let kind = querier.occurrences(ofUSR: usr, roles: [.definition, .declaration]).first?.symbol.kind
+        if let kind, Self.namesKnownToCompiler[name]?.contains(kind) == true {
+            return .nameKnownToCompiler(name: name)
+        }
         if SourceLines.uncheckable.contains(name) || !SourceLines.isIdentifier(name) {
             return .notAPlainIdentifier(name: name)
         }
-        let kind = querier.occurrences(ofUSR: usr, roles: [.definition, .declaration]).first?.symbol.kind
         return kind == .parameter ? .localSymbol(name: name) : nil
     }
+
+    /// Names the compiler looks for in a declaration of such a kind, without a
+    /// protocol that requires them: of a result builder, a property wrapper, a
+    /// string interpolation, `@dynamicCallable`, `@main` and `Codable`
+    /// (swift: include/swift/AST/KnownIdentifiers.def).
+    private static let namesKnownToCompiler: [String: Set<IndexSymbolKind>] = {
+        let builders = [
+            "buildBlock", "buildPartialBlock", "buildExpression", "buildOptional", "buildIf", "buildEither", "buildArray",
+            "buildLimitedAvailability", "buildFinalResult"
+        ]
+        var names = Dictionary(uniqueKeysWithValues: (builders + ["main"]).map { ($0, Set([IndexSymbolKind.staticMethod, .classMethod])) })
+        for name in ["callAsFunction", "dynamicallyCall", "appendInterpolation"] { names[name] = [.instanceMethod] }
+        for name in ["wrappedValue", "projectedValue"] { names[name] = [.instanceProperty] }
+        names["CodingKeys"] = [.enum, .struct, .typealias]
+        return names
+    }()
 
     /// Every symbol that is renamed with `usr`: what it overrides or
     /// implements, the overrides and implementations of those, a property's
@@ -223,8 +243,13 @@ extension RenamePlanner {
         var ranges: [RenameRange] = []
         for (occ, mark) in occurrences {
             guard !occ.location.isSystem else { continue }
-            let (path, line, column) = (occ.location.path, occ.location.line, occ.location.utf8Column + mark)
-            let range = buildRange(occ: occ, mark: mark, oldName: oldName, isStored: stored.contains(occ.symbol.usr))
+            let (path, line) = (occ.location.path, occ.location.line)
+            let column = mark > 0 ? occ.location.utf8Column + mark : sources.column(
+                of: Self.baseName(of: occ.symbol.name), path: path, line: line, column: occ.location.utf8Column
+            )
+            let range = buildRange(
+                occ: occ, column: column, isMarked: mark > 0, oldName: oldName, isStored: stored.contains(occ.symbol.usr)
+            )
             // A use written `Self` follows the type by itself.
             if range.reasons.contains(.nameNotAtRange), !range.reasons.contains(.fileNewerThanUnit),
                sources.holds(name: "Self", path: path, line: line, column: column) == true {
@@ -237,12 +262,27 @@ extension RenamePlanner {
                !range.reasons.contains(.fileNewerThanUnit) {
                 continue
             }
+            // A second row for `Signal` at the `nested` of `case Signal.nested`:
+            // the index has the name that is written there.
+            if range.reasons.contains(.nameNotAtRange), !range.reasons.contains(.fileNewerThanUnit),
+               isOfAnother(path: path, line: line, column: column) {
+                continue
+            }
             guard seen.insert("\(path):\(line):\(column)").inserted else { continue }
             ranges.append(range)
         }
 
         ranges.sort(by: RenameRange.locationOrder)
         return ranges
+    }
+
+    /// Whether the index has, at a place that does not hold the name looked
+    /// for, a symbol whose name does stand there.
+    private func isOfAnother(path: String, line: Int, column: Int) -> Bool {
+        querier.occurrences(inFile: path).contains {
+            $0.location.line == line && $0.location.utf8Column == column && !$0.roles.contains(.implicit)
+                && sources.holds(name: Self.baseName(of: $0.symbol.name), path: path, line: line, column: column) == true
+        }
     }
 
     /// The labels of a struct's stored properties at the calls of its
@@ -280,16 +320,18 @@ extension RenamePlanner {
         return (ranges + others.filter { seen.insert(rangeKey($0)).inserted }).sorted(by: RenameRange.locationOrder)
     }
 
-    /// `mark` is how many characters before the name stay: 1 in `$count`.
-    private func buildRange(occ: SymbolOccurrence, mark: Int, oldName: String, isStored: Bool) -> RenameRange {
+    /// `column` is where the name starts, past a macro's mark (`$count`,
+    /// `isMarked`) or a module selector.
+    private func buildRange(
+        occ: SymbolOccurrence, column: Int, isMarked: Bool, oldName: String, isStored: Bool
+    ) -> RenameRange {
         let path = occ.location.path
         let line = occ.location.line
-        let column = occ.location.utf8Column + mark
 
         // IndexStoreDB names methods as full selectors ("fetchUser(id:)");
         // the source identifier is just the base name. Strip the
         // argument-label suffix for range-end computation.
-        let baseName = Self.baseName(of: occ.symbol.name.isEmpty || mark > 0 ? oldName : occ.symbol.name)
+        let baseName = Self.baseName(of: occ.symbol.name.isEmpty || isMarked ? oldName : occ.symbol.name)
 
         // Range end: byte length of the identifier in UTF-8, its backticks
         // included. Unverified for a name that isn't a plain identifier,
@@ -308,7 +350,10 @@ extension RenamePlanner {
         // Swift imports `fetchWithID:` as `fetch(withID:)`, and `@objc(name)`
         // renames for Objective-C: the new name is not simply put in place of
         // the other language's.
-        if baseName != Self.baseName(of: oldName) {
+        // An Objective-C enum's name is also what Swift leaves out of its
+        // cases': `.dark` is `ShadeDark` of `Shade`.
+        if baseName != Self.baseName(of: oldName)
+            || (occ.roles.contains(.definition) && occ.symbol.kind == .enum && occ.symbol.usr.hasPrefix("c:@E@")) {
             tier = .yellowDisagreement
             reasons.append(.objcBridge)
         }

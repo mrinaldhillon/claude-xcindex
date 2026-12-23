@@ -586,6 +586,10 @@ private struct StubBackend: RenamePlannerQueryBackend {
     func occurrences(ofUSR _: String, roles _: SymbolRole) -> [SymbolOccurrence] {
         []
     }
+
+    func occurrences(inFile _: String) -> [SymbolOccurrence] {
+        []
+    }
 }
 
 // MARK: - Shared fixture

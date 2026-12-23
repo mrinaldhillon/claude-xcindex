@@ -15,6 +15,7 @@ enum RefusalReason {
     case sdkSymbolRename(defPath: String)
     case overridesSymbolOutsideProject(name: String, usr: String)
     case notAPlainIdentifier(name: String)
+    case nameKnownToCompiler(name: String)
     case localSymbol(name: String)
     case generatedSource(path: String)
     case usrNotFound(usr: String)
@@ -38,6 +39,8 @@ enum RefusalReason {
             "overrides_symbol_outside_project"
         case .notAPlainIdentifier:
             "not_a_plain_identifier"
+        case .nameKnownToCompiler:
+            "name_known_to_compiler"
         case .generatedSource:
             "generated_source"
         case .localSymbol:
@@ -61,7 +64,9 @@ enum RefusalReason {
         case .overridesSymbolOutsideProject(let name, let usr):
             "The symbol, or one renamed with it, overrides or implements \(name) (\(usr)), which the project does not declare: it is the SDK's or a dependency's, and its name cannot change."
         case .notAPlainIdentifier(let name):
-            "'\(name)' is not a name another identifier can take the place of: an operator, or init, deinit, subscript or callAsFunction, whose uses are written without it."
+            "'\(name)' is not a name another identifier can take the place of: an operator, or init, deinit or subscript, whose uses are written without it."
+        case .nameKnownToCompiler(let name):
+            "The compiler looks for '\(name)' by that name. Under another name the code does not build, or does something else: without its CodingKeys a type is encoded under its properties' names."
         case .generatedSource(let path):
             "The symbol is declared in \(path), which the build generates and writes again."
         case .localSymbol(let name):
@@ -86,6 +91,8 @@ enum RefusalReason {
             "Keep the name. If the override or conformance is meant to go, list the sites with find_overrides and find_references, and edit them by hand."
         case .notAPlainIdentifier:
             "Use find_references for the sites, and edit them by hand. To rename a type, pass the type's own USR."
+        case .nameKnownToCompiler:
+            "Keep the name. If the declaration is not meant for the compiler, list its uses with find_references and edit them by hand."
         case .generatedSource:
             "Rename what the file is generated from (a resource, an asset, a build tool's input), then build."
         case .localSymbol:

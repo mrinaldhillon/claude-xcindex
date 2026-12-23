@@ -37,15 +37,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   a file in no target) and adds them, yellow, as `not_in_index`. A use in a file
   the build generates is red (`generated_source`).
 - `find_references` of one symbol names the places where the source has the name
-  and the index no symbol of it.
+  and the index no symbol of it. They are found by name, not by the index, and
+  kept apart from its rows.
 - A green range of `plan_rename` always had the old name read at it, and covers
   its backticks. Rows the compiler generated came back green over `Self(...)`, a
   class header or a macro call; they are left out, and so is a use written
   `Self`. A longer name that begins with the old one (`ThingBase` for `Thing`)
   is no longer a match.
 - `plan_rename` refuses what it cannot plan: a parameter (`local_symbol`), an
-  operator, `init` or `subscript` (`not_a_plain_identifier`), and what the build
-  generates (`generated_source`).
+  operator, `init` or `subscript` (`not_a_plain_identifier`), what the build
+  generates (`generated_source`), and a name the compiler looks for, such as
+  `wrappedValue`, `buildBlock` or `CodingKeys` (`name_known_to_compiler`).
+- `plan_rename` finds a name after a module selector (`Kit::Remote`), and leaves
+  out a second row the compiler writes at `case Type.name`.
+- The source is read with the Swift project's own parser (swift-syntax). Each
+  Swift pattern a rename is tested on is in docs/rename-patterns.md.
 - sourcekit-lsp's locations are matched on lines with non-ASCII text, given in
   byte columns like the rest, and left out where the name is not written.
 - A selector (`loadItem:`) is checked and ranged by its first part. A site with

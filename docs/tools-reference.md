@@ -333,8 +333,11 @@ with `{reason, message, remediation}`. Known reasons:
 - `overrides_symbol_outside_project` — the symbol, or one renamed with it,
   overrides or implements a symbol the project does not declare (the SDK's or
   a dependency's), whose name cannot change.
-- `not_a_plain_identifier` — an operator, or `init`, `deinit`, `subscript` or
-  `callAsFunction`, whose uses are written without the name.
+- `not_a_plain_identifier` — an operator, or `init`, `deinit` or `subscript`,
+  whose uses are written without the name.
+- `name_known_to_compiler` — a name the compiler looks for itself, such as
+  `wrappedValue`, `buildBlock`, `callAsFunction` or `CodingKeys`. Without its
+  `CodingKeys` a type still builds, and is encoded under other names.
 - `local_symbol` — a parameter: the index does not hold all its uses.
 - `generated_source` — declared in a file the build generates.
 - `usr_not_found` — the USR has no definition in this index.
@@ -382,7 +385,8 @@ was classified. Known codes:
 - `generated_source` — a use in a file the build generates. Red: an edit there
   does not last.
 - `objc_bridge` — the site has the other language's name for the symbol (Swift
-  imports `fetchWithID:` as `fetch(withID:)`).
+  imports `fetchWithID:` as `fetch(withID:)`), or declares an Objective-C enum,
+  whose name Swift leaves out of its cases' names: renaming it renames those.
 - `range_end_computed_unverified` — identifier byte length could
   not be verified (operators, subscripts, labels).
 - `sdk_symbol`, `synthesized_symbol`,

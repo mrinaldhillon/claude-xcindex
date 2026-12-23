@@ -111,7 +111,9 @@ edited since the last build.
 Exposed under `mcp__xcindex__*` (project-level `.mcp.json` install) or
 `mcp__plugin_xcindex_xcindex__*` (plugin/marketplace install — pattern
 `mcp__plugin_<plugin>_<server>__`). Signatures and examples in
-[docs/tools-reference.md](docs/tools-reference.md).
+[docs/tools-reference.md](docs/tools-reference.md),
+and the Swift patterns `plan_rename` is tested on in
+[docs/rename-patterns.md](docs/rename-patterns.md).
 
 | Tool | Purpose |
 |---|---|

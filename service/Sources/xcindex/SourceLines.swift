@@ -4,6 +4,7 @@ import Foundation
 /// range. Compared as UTF-8 bytes, which is what an index column counts.
 final class SourceLines {
     private var files: [String: [ArraySlice<UInt8>]?] = [:]
+    private var trees: [String: SwiftText] = [:]
 
     /// Names the check does not judge: they appear in source under another
     /// spelling (a type name for `init`, brackets for `subscript`, a call
@@ -25,37 +26,35 @@ final class SourceLines {
     }
 
     /// The places of the label `name` in the call at a line and column, or nil
-    /// when the call cannot be followed to its end.
+    /// when the call cannot be read.
     func labels(_ name: String, path: String, line: Int, column: Int) -> [(line: Int, column: Int)]? {
         guard text(path: path, line: line) != nil, let lines = files[path] ?? nil else { return nil }
         let start = lines[line - 1].startIndex + column - 1
-        guard let whole = whole(path),
-              let offsets = SwiftText(whole).offsets(of: name, callAt: start) else { return nil }
-        return offsets.map { place(of: $0, in: lines) }
+        return parsed(path)?.offsets(of: name, callAt: start)?.map { place(of: $0, in: lines) }
     }
 
-    /// The places of the word `name` in the file's code (`SwiftText.words`);
-    /// with `afterDot`, only those that follow a dot.
-    func words(_ name: String, path: String, afterDot: Bool) -> [(line: Int, column: Int)] {
-        guard text(path: path, line: 1) != nil, let lines = files[path] ?? nil, let whole = whole(path) else { return [] }
-        let code = SwiftText(whole)
-        return code.words(name).filter { !afterDot || code.isAfterDot($0) }.map { place(of: $0, in: lines) }
+    /// The places of the word `name` in the file's code (`SwiftText.words`).
+    func words(_ name: String, path: String) -> [(place: (line: Int, column: Int), word: SwiftText.Word)] {
+        guard text(path: path, line: 1) != nil, let lines = files[path] ?? nil else { return [] }
+        return (parsed(path)?.words(name) ?? []).map { (place(of: $0.offset, in: lines), $0) }
     }
 
-    /// Whether the line is inside an `#if`, whose code may not be compiled.
-    func isConditional(path: String, line: Int) -> Bool {
-        guard text(path: path, line: line) != nil, let lines = files[path] ?? nil else { return false }
-        var depth = 0
-        for text in lines.prefix(line) {
-            let code = text.drop { $0 == 0x20 || $0 == 0x09 }
-            if code.starts(with: Array("#if".utf8)) { depth += 1 }
-            if code.starts(with: Array("#endif".utf8)) { depth -= 1 }
-        }
-        return depth > 0
+    private func parsed(_ path: String) -> SwiftText? {
+        if let known = trees[path] { return known }
+        let tree = (try? Data(contentsOf: URL(fileURLWithPath: path))).map { SwiftText(Array($0)) }
+        trees[path] = tree
+        return tree
     }
 
-    private func whole(_ path: String) -> [UInt8]? {
-        (try? Data(contentsOf: URL(fileURLWithPath: path))).map { Array($0) }
+    /// Where `name` stands when a module selector is at the place, as in
+    /// `Kit::Remote`: the index gives the selector's column. Else the column.
+    func column(of name: String, path: String, line: Int, column: Int) -> Int {
+        guard let text = text(path: path, line: line), column >= 1 else { return column }
+        let module = text.dropFirst(column - 1).prefix(while: Self.continuesIdentifier)
+        let separator = Array("::".utf8)
+        guard !module.isEmpty, text[module.endIndex...].starts(with: separator) else { return column }
+        let after = column + module.count + separator.count
+        return holds(name: name, path: path, line: line, column: after) == true ? after : column
     }
 
     /// Lines are slices of the whole file, so an offset counts across them.

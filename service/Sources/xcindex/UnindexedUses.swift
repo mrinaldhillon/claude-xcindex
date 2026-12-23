@@ -32,9 +32,9 @@ enum UnindexedUses {
         let name = RenamePlanner.baseName(of: fullName)
         let sources = SourceLines()
         return Coverage.files(Coverage.swiftSources(under: root), mentioning: name).flatMap { path -> [Place] in
-            let words = sources.words(name, path: path, afterDot: !isType).filter { word in
-                isType || querier.fileState(path) == .noUnit || sources.isConditional(path: path, line: word.line)
-            }
+            let words = sources.words(name, path: path).filter { _, word in
+                isType || (word.isMember && (word.isConditional || querier.fileState(path) == .noUnit))
+            }.map(\.place)
             guard !words.isEmpty else { return [] }
             let known = querier.places(of: name, in: path)
             return words.filter { !known.contains("\($0.line):\($0.column)") }.map { word in
@@ -58,13 +58,17 @@ enum UnindexedUses {
 }
 
 extension IndexQuerier {
-    /// `line:column` of every occurrence in the file of a symbol named `name`,
-    /// labels aside. The index may have the file under its real path.
-    func places(of name: String, in path: String) -> Set<String> {
+    /// Every occurrence in the file, which the index may have under its real path.
+    func occurrences(inFile path: String) -> [SymbolOccurrence] {
         let real = (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.canonicalPathKey]))?.canonicalPath
-        let occurrences = Set([path, Self.canonical(path)] + (real.map { [$0] } ?? []))
+        return Set([path, Self.canonical(path)] + (real.map { [$0] } ?? []))
             .flatMap { path in stores.flatMap { $0.db.symbolOccurrences(inFilePath: path) } }
-        return Set(occurrences.filter { RenamePlanner.baseName(of: $0.symbol.name) == name }
+    }
+
+    /// `line:column` of every occurrence in the file of a symbol named `name`,
+    /// labels aside.
+    func places(of name: String, in path: String) -> Set<String> {
+        Set(occurrences(inFile: path).filter { RenamePlanner.baseName(of: $0.symbol.name) == name }
             .map { "\($0.location.line):\($0.location.utf8Column)" })
     }
 }
