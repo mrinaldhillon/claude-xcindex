@@ -60,6 +60,10 @@ The source tree:
 - `service/Sources/xcindex/Coverage.swift` — the project's Swift files that
   have no unit (outside every built target), those mentioning a name, and the
   local packages' own index stores under their `.build`.
+- `service/Sources/xcindex/ProjectFiles.swift` — the project's Swift files and
+  package folders, listed once per request (`IndexQuerier.listFiles`). Every
+  request pays for what this and `IndexQuerier.refresh()` do: measure a change
+  there with `scripts/latency.py`.
 - `service/Sources/xcindex/UnitTable.swift` — reads the store's units (main
   file, module, output file, write time) and chooses the ones that answer:
   per main file and module, every unit at least as new as the source, else

@@ -229,7 +229,7 @@ actor RequestProcessor {
         let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath)
         let shown: (String) -> String = { path in root.map { Coverage.relative(path, to: $0) } ?? path }
         var covered = response
-        let otherPlatform = Coverage.files(querier.otherPlatformFiles(under: root), mentioning: base)
+        let otherPlatform = querier.otherPlatformFiles(under: root, mentioning: base)
         if !otherPlatform.isEmpty {
             covered.otherPlatformFiles = otherPlatform.map(shown)
             covered.uncoveredName = base
@@ -272,7 +272,7 @@ actor RequestProcessor {
                 querier: querier
             )
             let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath)
-            let whole = UnindexedUses.adding(to: reconciled, querier: querier, root: root)
+            let whole = UnindexedUses.adding(to: reconciled, querier: querier, root: root, sources: planner.sources)
             var response = Self.covering(
                 Response(renamePlan: whole), querier: querier, request: request, name: whole.oldName
             )
@@ -523,7 +523,7 @@ extension RequestProcessor {
     /// the answer then comes from the stores that could.
     private func attachPackageStores(to querier: IndexQuerier, under root: String) async {
         let attached = Set(querier.stores.map { IndexQuerier.canonical($0.path) })
-        for path in Coverage.packageStores(under: root) where !attached.contains(IndexQuerier.canonical(path)) {
+        for path in Coverage.packageStores(of: querier.listFiles(under: root).packages) where !attached.contains(IndexQuerier.canonical(path)) {
             do {
                 let reader = try await UnitReader.open(storePath: path, libraryPath: indexStoreLibraryPath())
                 try querier.addStore(path: path, reader: reader)

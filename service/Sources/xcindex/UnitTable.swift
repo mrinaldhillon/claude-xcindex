@@ -242,8 +242,12 @@ extension UnitTable {
         return groups
     }
 
-    /// The source file's modification date, or nil when it does not exist.
+    /// The file's modification date, or nil when it does not exist. Asked for
+    /// every source at every request, so by `stat` alone.
     static func fileModified(_ path: String) -> Date? {
-        (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        var status = stat()
+        guard stat(path, &status) == 0 else { return nil }
+        let time = status.st_mtimespec
+        return Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1_000_000_000)
     }
 }

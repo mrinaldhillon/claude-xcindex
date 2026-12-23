@@ -32,87 +32,37 @@ enum Coverage {
         return URL(fileURLWithPath: workspace).deletingLastPathComponent().path
     }
 
-    /// Directory names never searched: vendored or generated trees.
-    static let pruned: Set<String> = [".git", ".build", "Pods", "node_modules", "DerivedData", "Carthage"]
-
-    /// The Swift sources under `root`: the git checkout's tracked and
-    /// unignored files, else a walk that skips hidden and vendored trees.
-    /// Package manifests are left out; they are never part of a target.
-    static func swiftSources(under root: String) -> [String] {
-        let listed = gitSwiftFiles(under: root) ?? walkSwiftFiles(under: root)
-        return listed.filter { ($0 as NSString).lastPathComponent != "Package.swift" }.sorted()
-    }
-
-    private static func gitSwiftFiles(under root: String) -> [String]? {
-        guard runCommand("/usr/bin/git", args: ["-C", root, "rev-parse", "--is-inside-work-tree"])?
-            .trimmingCharacters(in: .whitespacesAndNewlines) == "true",
-            let found = gitFiles(under: root, matching: ["*.swift"])
-        else { return nil }
-        return found
-    }
-
-    /// The tracked files, those of submodules included, and the unignored new
-    /// ones that match `patterns`; git lists the two in separate calls. Another
-    /// clone or worktree nested under `root` is not the project's.
-    private static func gitFiles(under root: String, matching patterns: [String]) -> [String]? {
-        let list = ["-C", root, "ls-files", "-z"]
-        guard let tracked = runCommand("/usr/bin/git", args: list + ["--cached", "--recurse-submodules", "--"] + patterns),
-              let new = runCommand("/usr/bin/git", args: list + ["--others", "--exclude-standard", "--"] + patterns)
-        else { return nil }
-        return Set((tracked + new).split(separator: "\0")).map { (root as NSString).appendingPathComponent(String($0)) }
-    }
-
-    private static func walkSwiftFiles(under root: String) -> [String] {
-        var found: [String] = []
-        var pending = [root]
-        let fm = FileManager.default
-        while let directory = pending.popLast() {
-            guard let entries = try? fm.contentsOfDirectory(atPath: directory) else { continue }
-            for entry in entries where !entry.hasPrefix(".") && !pruned.contains(entry) {
-                let path = (directory as NSString).appendingPathComponent(entry)
-                var isDirectory: ObjCBool = false
-                guard fm.fileExists(atPath: path, isDirectory: &isDirectory) else { continue }
-                if isDirectory.boolValue {
-                    pending.append(path)
-                } else if entry.hasSuffix(".swift") {
-                    found.append(path)
-                }
-            }
-        }
-        return found
-    }
-
     /// The files among `files` that contain `name` as a whole word (bytes, so
     /// an identifier inside a longer one does not count).
     static func files(_ files: [String], mentioning name: String) -> [String] {
         let needle = Array(name.utf8)
         guard !needle.isEmpty else { return [] }
         return files.filter { path in
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return false }
-            return containsWord(Array(data), needle)
+            guard let data = FileManager.default.contents(atPath: path) else { return false }
+            return !data.withUnsafeBytes { words(needle, in: $0, limit: 1) }.isEmpty
         }
     }
 
-    private static func isWordByte(_ byte: UInt8) -> Bool {
+    static func isWordByte(_ byte: UInt8) -> Bool {
         (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5A)
             || (byte >= 0x61 && byte <= 0x7A) || byte == 0x5F || byte >= 0x80
     }
 
-    private static func containsWord(_ haystack: [UInt8], _ needle: [UInt8]) -> Bool {
-        guard haystack.count >= needle.count else { return false }
-        var index = 0
-        while index + needle.count <= haystack.count {
-            if haystack[index] == needle[0], haystack[index ..< index + needle.count].elementsEqual(needle) {
-                let before = index == 0 || !isWordByte(haystack[index - 1])
-                let afterIndex = index + needle.count
-                let after = afterIndex == haystack.count || !isWordByte(haystack[afterIndex])
-                if before, after {
-                    return true
-                }
+    /// Offsets of `needle` as a whole word in `text`, the first `limit` of them.
+    static func words(_ needle: [UInt8], in text: UnsafeRawBufferPointer, limit: Int = .max) -> [Int] {
+        guard let start = text.baseAddress, !needle.isEmpty else { return [] }
+        var found: [Int] = []
+        var from = 0
+        while found.count < limit, from + needle.count <= text.count,
+              let match = memmem(start + from, text.count - from, needle, needle.count) {
+            let offset = UnsafeRawPointer(match) - start
+            let end = offset + needle.count
+            if offset == 0 || !isWordByte(text[offset - 1]), end == text.count || !isWordByte(text[end]) {
+                found.append(offset)
             }
-            index += 1
+            from = offset + 1
         }
-        return false
+        return found
     }
 
     /// `files` grouped by their directory relative to `root`, with counts,
@@ -152,68 +102,47 @@ enum Coverage {
         })
     }
 
-    /// Folders under `.build` never searched for a store: dependency sources
-    /// and build artifacts, which hold no store of the package's own.
-    static let storeSearchPruned: Set<String> = ["checkouts", "repositories", "artifacts", "registry", "plugins"]
+    /// Folders under `.build` that hold no store of the package's own:
+    /// dependencies' sources, artifacts, and what a build makes. They are most
+    /// of the tree, and it is searched at each request. `Products` is not one:
+    /// `swift build` keeps its store in `out/Products/Debug/index/store`.
+    private static let withoutStore: Set<String> = ["checkouts", "repositories", "artifacts", "registry", "plugins", "PCH"]
+    private static let withoutStoreSuffixes = [".build", ".noindex", ".product", ".bundle", ".swiftmodule", ".dSYM", ".framework", ".app"]
 
-    /// The index stores local packages under `root` keep of their own:
-    /// sourcekit-lsp's background index (`.build/index-build/...`) and
-    /// `swift build`'s. A local package's test targets are indexed there and
-    /// not in Xcode's store. Each store once, by real path, sorted.
-    static func packageStores(under root: String) -> [String] {
-        let fm = FileManager.default
+    /// The index stores local `packages` keep of their own: sourcekit-lsp's
+    /// background index (`.build/index-build/...`) and `swift build`'s. A local
+    /// package's test targets are indexed there and not in Xcode's store. Each
+    /// store once, by real path, sorted.
+    static func packageStores(of packages: [String]) -> [String] {
         var stores: [String: String] = [:]
-        for package in packageDirectories(under: root) {
-            var pending = [((package as NSString).appendingPathComponent(".build"), 0)]
-            while let (directory, depth) = pending.popLast() {
-                if fm.fileExists(atPath: (directory as NSString).appendingPathComponent("v5/units")) {
-                    stores[IndexQuerier.canonical(directory)] = directory
+        for package in packages {
+            var pending = [(package + "/.build", 0)]
+            while let (folder, depth) = pending.popLast() {
+                if access(folder + "/v5/units", F_OK) == 0 {
+                    stores[IndexQuerier.canonical(folder)] = folder
                     continue
                 }
-                guard depth < 6, let entries = try? fm.contentsOfDirectory(atPath: directory) else { continue }
-                for entry in entries where !entry.hasPrefix(".") && !storeSearchPruned.contains(entry) {
-                    let path = (directory as NSString).appendingPathComponent(entry)
-                    var isDirectory: ObjCBool = false
-                    if fm.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
-                        pending.append((path, depth + 1))
-                    }
+                guard depth < 6 else { continue }
+                for name in subfolders(of: folder) where !name.hasPrefix(".") && !withoutStore.contains(name)
+                    && !withoutStoreSuffixes.contains(where: name.hasSuffix) {
+                    pending.append((folder + "/" + name, depth + 1))
                 }
             }
         }
         return stores.values.sorted()
     }
 
-    /// Folders under `root` holding a `Package.swift`: from git when `root`
-    /// is in a checkout, else a pruned walk.
-    static func packageDirectories(under root: String) -> [String] {
-        let manifests: [String] = if runCommand("/usr/bin/git", args: ["-C", root, "rev-parse", "--is-inside-work-tree"])?
-            .trimmingCharacters(in: .whitespacesAndNewlines) == "true",
-            let found = gitFiles(under: root, matching: ["Package.swift", "**/Package.swift"]) {
-            found
-        } else {
-            walkFiles(named: "Package.swift", under: root)
+    /// The names of the folders in `folder`, links apart: `.build/debug` is one
+    /// to a folder found by its own name.
+    private static func subfolders(of folder: String) -> [String] {
+        guard let stream = opendir(folder) else { return [] }
+        defer { closedir(stream) }
+        var names: [String] = []
+        while let entry = readdir(stream) {
+            guard entry.pointee.d_type == DT_DIR else { continue }
+            if let name = withUnsafeBytes(of: entry.pointee.d_name, { String(bytes: $0.prefix { $0 != 0 }, encoding: .utf8) }) { names.append(name) }
         }
-        return Set(manifests.map { ($0 as NSString).deletingLastPathComponent }).sorted()
-    }
-
-    private static func walkFiles(named name: String, under root: String) -> [String] {
-        var found: [String] = []
-        var pending = [root]
-        let fm = FileManager.default
-        while let directory = pending.popLast() {
-            guard let entries = try? fm.contentsOfDirectory(atPath: directory) else { continue }
-            for entry in entries where !entry.hasPrefix(".") && !pruned.contains(entry) {
-                let path = (directory as NSString).appendingPathComponent(entry)
-                var isDirectory: ObjCBool = false
-                guard fm.fileExists(atPath: path, isDirectory: &isDirectory) else { continue }
-                if isDirectory.boolValue {
-                    pending.append(path)
-                } else if entry == name {
-                    found.append(path)
-                }
-            }
-        }
-        return found
+        return names
     }
 
     // MARK: - Which checkout a file is in
@@ -233,12 +162,15 @@ enum Coverage {
         return file.hasPrefix(prefix) ? nil : (file as NSString).deletingLastPathComponent
     }
 
-    /// The top-level directory of the git checkout (clone or worktree) that
-    /// holds `directory`, canonical; nil outside git.
+    /// The top-level directory of the git checkout (clone, worktree or
+    /// submodule) that holds `directory`, canonical: the nearest with a `.git`.
+    /// Nil outside git.
     static func checkoutRoot(of directory: String) -> String? {
-        guard let out = runCommand("/usr/bin/git", args: ["-C", directory, "rev-parse", "--show-toplevel"]),
-              case let top = out.trimmingCharacters(in: .whitespacesAndNewlines), !top.isEmpty
-        else { return nil }
-        return IndexQuerier.canonical(top)
+        var folder = IndexQuerier.canonical(directory)
+        while folder != "/", !folder.isEmpty {
+            if access(folder + "/.git", F_OK) == 0 { return folder }
+            folder = (folder as NSString).deletingLastPathComponent
+        }
+        return nil
     }
 }

@@ -36,6 +36,17 @@ final class IndexQuerier {
     /// (`UnitTable.otherPlatformGaps`).
     private var platformGaps: [String: (current: Set<String>, dropped: Set<String>)] = [:]
 
+    /// The main files of all units, and when each was last changed, as of the
+    /// last `refresh()`.
+    private var mainFiles: Set<String> = []
+    private var sourceDates: [String: Date] = [:]
+    /// Paths and their canonical form, for one request.
+    private var realPaths: [String: String] = [:]
+    /// The project's files, listed anew for each request (`listFiles(under:)`).
+    private var project: ProjectFiles?
+    /// What a file's `#if` lines test, and the file's date then.
+    private var conditions: [String: (modified: Date?, tested: Set<PlatformCondition>)] = [:]
+
     /// - Parameter storePath: Path to the `DataStore` directory inside DerivedData.
     init(storePath: String, reader: UnitReader) throws {
         self.stores = try [IndexStoreSource(path: storePath, reader: reader)]
@@ -282,33 +293,14 @@ final class IndexQuerier {
         let definedSymbols = symbols(inFilePath: filePath)
 
         // Direct dependents: reference sites of those symbols outside `filePath`.
-        var directCallerFiles = Set<String>()
-        for symbol in definedSymbols {
-            let refs = occurrences(
-                ofUSR: symbol.usr,
-                roles: [.reference, .call, .read, .write]
-            )
-            for ref in refs {
-                guard !ref.location.isSystem, ref.location.path != filePath else { continue }
-                directCallerFiles.insert(ref.location.path)
-            }
-        }
+        let directCallerFiles = files(referringTo: Set(definedSymbols.map(\.usr)), roles: [.reference, .call, .read, .write])
+            .subtracting([filePath])
 
         // Exactly one hop of transitive callers: callers of the direct
         // dependents' symbols. Deliberately not closed transitively.
-        var transitiveFiles = Set<String>()
-        for callerFile in directCallerFiles {
-            let callerSymbols = symbols(inFilePath: callerFile)
-            for sym in callerSymbols {
-                let refs = occurrences(ofUSR: sym.usr, roles: [.reference, .call])
-                for ref in refs {
-                    guard !ref.location.isSystem,
-                          ref.location.path != filePath,
-                          !directCallerFiles.contains(ref.location.path) else { continue }
-                    transitiveFiles.insert(ref.location.path)
-                }
-            }
-        }
+        let callerSymbols = Set(directCallerFiles.flatMap { symbols(inFilePath: $0) }.map(\.usr))
+        let transitiveFiles = files(referringTo: callerSymbols, roles: [.reference, .call])
+            .subtracting([filePath]).subtracting(directCallerFiles)
 
         let allAffected = Array(directCallerFiles.union(transitiveFiles)).sorted()
         let directDeps = directCallerFiles.sorted()
@@ -318,6 +310,38 @@ final class IndexQuerier {
             coveringTests: testFiles(among: allAffected),
             directDependents: directDeps
         )
+    }
+
+    /// The project's files with an occurrence of one of the symbols `usrs`.
+    ///
+    /// Asked for a symbol, the index opens the record of each file that has it,
+    /// so many symbols open the same records again and again. Past a few per
+    /// file it is quicker to go through each file's record once. That covers
+    /// the units' main files; a symbol Objective-C knows can also stand in a
+    /// header, and is asked for itself.
+    private func files(referringTo usrs: Set<String>, roles: SymbolRole) -> Set<String> {
+        var found: Set<String> = []
+        func add(_ usr: String) {
+            for place in occurrences(ofUSR: usr, roles: roles) where !place.location.isSystem { found.insert(place.location.path) }
+        }
+        let swift = usrs.filter { $0.hasPrefix("s:") }
+        guard swift.count > mainFiles.count * 4 else {
+            usrs.forEach(add)
+            return found
+        }
+        usrs.subtracting(swift).forEach(add)
+        for file in mainFiles where file.hasSuffix(".swift") {
+            for store in stores {
+                let use = store.db.symbolOccurrences(inFilePath: file).first {
+                    !$0.location.isSystem && !$0.roles.isDisjoint(with: roles) && swift.contains($0.symbol.usr)
+                }
+                if let use {
+                    found.insert(use.location.path)
+                    break
+                }
+            }
+        }
+        return found
     }
 
     /// Those of `paths` that hold tests: XCTest's methods, which the index
@@ -386,11 +410,23 @@ extension IndexQuerier {
     /// re-read a store's units when its unit directory changed, choose the
     /// units that answer across all stores, and register, drop, or re-import
     /// the difference in each.
+    ///
+    /// Every request begins here, so when neither a unit nor a source has
+    /// changed since the last one, that is all it finds out.
     func refresh() throws {
-        for (index, store) in stores.enumerated() {
-            try store.reload(required: index == 0)
+        realPaths = [:]
+        var isChanged = false
+        for (index, store) in stores.enumerated() where try store.reload(required: index == 0) {
+            isChanged = true
         }
-        let selections = UnitTable.selected(across: stores.map(\.table), sourceModified: UnitTable.fileModified)
+        if isChanged {
+            mainFiles = Set(stores.flatMap(\.table.units).map(\.mainFile)).subtracting([""])
+        }
+        var modified: [String: Date] = [:]
+        for file in mainFiles { modified[file] = UnitTable.fileModified(file) }
+        guard isChanged || modified != sourceDates else { return }
+        sourceDates = modified
+        let selections = UnitTable.selected(across: stores.map(\.table)) { modified[$0] }
         for (store, outputs) in zip(stores, selections) {
             store.register(outputs)
         }
@@ -409,7 +445,7 @@ extension IndexQuerier {
             store.table.units.filter { !$0.mainFile.isEmpty }.map { Self.canonical($0.mainFile) }
         })
         platformGaps = Dictionary(
-            UnitTable.otherPlatformGaps(across: stores.map(\.table), sourceModified: UnitTable.fileModified)
+            UnitTable.otherPlatformGaps(across: stores.map(\.table)) { modified[$0] }
                 .map { (Self.canonical($0.key), $0.value) },
             uniquingKeysWith: { lhs, rhs in (lhs.current.union(rhs.current), lhs.dropped.union(rhs.dropped)) }
         )
@@ -431,19 +467,46 @@ extension IndexQuerier {
     /// `os(macOS)` loses nothing when its older simulator unit is dropped
     /// beside a current device one, and one testing
     /// `targetEnvironment(simulator)` does.
-    func otherPlatformFiles(under root: String?) -> [String] {
+    func otherPlatformFiles(under root: String?, mentioning name: String? = nil) -> [String] {
         guard !platformGaps.isEmpty else { return [] }
         let candidates = if let root {
-            Coverage.swiftSources(under: root).filter { platformGaps[Self.canonical($0)] != nil }
+            sources(under: root).filter { platformGaps[real($0)] != nil }
         } else {
             Array(platformGaps.keys)
         }
-        return candidates.filter { path in
-            guard let gap = platformGaps[Self.canonical(path)] else { return false }
-            return TargetPlatform.missing(
-                dropped: gap.dropped, current: gap.current, conditions: Coverage.platformConditions(path)
-            )
+        return (name.map { Coverage.files(candidates, mentioning: $0) } ?? candidates).filter { path in
+            guard let gap = platformGaps[real(path)] else { return false }
+            return TargetPlatform.missing(dropped: gap.dropped, current: gap.current, conditions: platformConditions(path))
         }.sorted()
+    }
+
+    private func platformConditions(_ path: String) -> Set<PlatformCondition> {
+        let modified = UnitTable.fileModified(path)
+        if let known = conditions[path], known.modified == modified { return known.tested }
+        let tested = Coverage.platformConditions(path)
+        conditions[path] = (modified, tested)
+        return tested
+    }
+
+    // MARK: - The project's files
+
+    /// List the files of the project at `root` for the request that begins.
+    func listFiles(under root: String) -> ProjectFiles {
+        let files = ProjectFiles(under: root)
+        project = files
+        return files
+    }
+
+    /// The Swift sources under `root`, as listed for this request.
+    func sources(under root: String) -> [String] {
+        (project?.root == root ? project : nil)?.sources ?? listFiles(under: root).sources
+    }
+
+    private func real(_ path: String) -> String {
+        if let known = realPaths[path] { return known }
+        let real = Self.canonical(path)
+        realPaths[path] = real
+        return real
     }
 
     // MARK: - Staleness per file
@@ -454,7 +517,7 @@ extension IndexQuerier {
     /// Xcode re-indexes it.
     func fileState(_ path: String) -> FileState {
         guard let modified = UnitTable.fileModified(path) else { return .missing }
-        guard let written = newestUnitWrite[Self.canonical(path)] ?? newestIncludingUnitWrite(path) else { return .noUnit }
+        guard let written = newestUnitWrite[real(path)] ?? newestIncludingUnitWrite(path) else { return .noUnit }
         return modified > written ? .stale : .current
     }
 
@@ -477,7 +540,7 @@ extension IndexQuerier {
 
     /// The Swift sources under `root` that no answering unit covers.
     func uncoveredSources(under root: String) -> [String] {
-        Coverage.swiftSources(under: root).filter { fileState($0) == .noUnit }
+        sources(under: root).filter { fileState($0) == .noUnit }
     }
 
     /// Index paths may be real (`/private/var/...`) where callers pass links.
@@ -547,17 +610,19 @@ final class IndexStoreSource {
     /// Re-read the units when the unit directory changed. The first read must
     /// succeed when `required`; later reads can meet a unit Xcode is still
     /// writing, so a failure keeps the previous units and retries next time.
-    func reload(required: Bool) throws {
-        let directoryWrite = (try? FileManager.default
-            .attributesOfItem(atPath: unitsDirectory))?[.modificationDate] as? Date
-        guard table.units.isEmpty || directoryWrite != unitsDirectoryWrite else { return }
+    /// Says whether the units were read again.
+    func reload(required: Bool) throws -> Bool {
+        let directoryWrite = UnitTable.fileModified(unitsDirectory)
+        guard table.units.isEmpty || directoryWrite != unitsDirectoryWrite else { return false }
         do {
             table = try reader.read()
             unitsDirectoryWrite = directoryWrite
+            return true
         } catch where !(required && table.units.isEmpty) {
             FileHandle.standardError.write(Data(
                 "xcindex: re-reading the units of \(path) failed (\(error)); answering from the previous units\n".utf8
             ))
+            return false
         }
     }
 
@@ -652,58 +717,6 @@ extension IndexQuerier {
     }
 }
 
-// MARK: - IndexSymbolKind description
-
-extension IndexSymbolKind {
-    var kindDescription: String {
-        switch self {
-        case .unknown: return "unknown"
-        case .module: return "module"
-        case .namespace: return "namespace"
-        case .namespaceAlias: return "namespaceAlias"
-        case .macro: return "macro"
-        case .enum: return "enum"
-        case .struct: return "struct"
-        case .class: return "class"
-        case .protocol: return "protocol"
-        case .extension: return "extension"
-        case .union: return "union"
-        case .typealias: return "typealias"
-        case .function: return "function"
-        case .variable: return "variable"
-        case .field: return "field"
-        case .enumConstant: return "enumCase"
-        case .instanceMethod: return "instanceMethod"
-        case .classMethod: return "classMethod"
-        case .staticMethod: return "staticMethod"
-        case .instanceProperty: return "instanceProperty"
-        case .classProperty: return "classProperty"
-        case .staticProperty: return "staticProperty"
-        case .constructor: return "constructor"
-        case .destructor: return "destructor"
-        case .conversionFunction: return "conversionFunction"
-        case .parameter: return "parameter"
-        case .using: return "using"
-        case .concept: return "concept"
-        case .commentTag: return "commentTag"
-        @unknown default: return "unknown"
-        }
-    }
-}
-
-// MARK: - Language description
-
-extension Language {
-    var languageDescription: String {
-        switch self {
-        case .c: return "c"
-        case .cxx: return "c++"
-        case .objc: return "objc"
-        case .swift: return "swift"
-        }
-    }
-}
-
 // MARK: - IndexStoreLibrary loading
 
 /// Loads `libIndexStore.dylib` from the active Xcode installation.
@@ -761,28 +774,6 @@ private func xcrunContentsPath() -> String? {
         }
     }
     return nil
-}
-
-// MARK: - Process helper
-
-/// Run a command synchronously and return its stdout, or nil on failure.
-func runCommand(_ path: String, args: [String]) -> String? {
-    let proc = Process()
-    proc.executableURL = URL(fileURLWithPath: path)
-    proc.arguments = args
-    let pipe = Pipe()
-    proc.standardOutput = pipe
-    proc.standardError = FileHandle.nullDevice
-    do {
-        try proc.run()
-        // Drain before waiting: a child that fills the pipe buffer blocks on
-        // write and never exits.
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        return String(data: data, encoding: .utf8)
-    } catch {
-        return nil
-    }
 }
 
 // MARK: - SymbolRole → [String]
@@ -946,13 +937,15 @@ extension IndexQuerier {
         guard let variable = definition(of: usr), variables.contains(variable.symbol.kind) else { return [] }
         let (name, place) = (variable.symbol.name, variable.location)
         func position(_ location: SymbolLocation) -> (Int, Int) { (location.line, location.utf8Column) }
-        func canonical(_ name: String) -> Set<String> {
-            Set(stores.flatMap { $0.db.canonicalOccurrences(ofName: name) }.map(\.symbol.usr))
+        func named(_ name: String) -> [SymbolOccurrence] {
+            stores.flatMap { $0.db.canonicalOccurrences(ofName: name) }.filter { $0.location.path == place.path }
         }
-        let before = canonical(name).filter { $0 != usr }.compactMap { definition(of: $0)?.location }
-            .filter { $0.path == place.path && position($0) < position(place) }.map(position).max { $0 < $1 } ?? (0, 0)
-        return ["$", "_"].flatMap { mark in
-            canonical(mark + name).filter { candidate in
+        let made = ["$", "_"].map { Set(named($0 + name).map(\.symbol.usr)) }
+        guard made.contains(where: { !$0.isEmpty }) else { return [] }
+        let before = named(name).filter { $0.symbol.usr != usr && position($0.location) < position(place) }
+            .map { position($0.location) }.max { $0 < $1 } ?? (0, 0)
+        return made.flatMap { candidates in
+            candidates.filter { candidate in
                 let rows = occurrences(ofUSR: candidate, roles: .all)
                 return rows.allSatisfy { !$0.roles.contains(.definition) || $0.roles.contains(.implicit) }
                     && rows.contains { row in

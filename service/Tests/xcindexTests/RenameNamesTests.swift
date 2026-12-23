@@ -231,9 +231,9 @@ struct RenameNamesTests {
             ["-c", "protocol.file.allow=always", "submodule", "add", "-q", library.path, "Vendored"], in: app
         )
         try "let two = 2\n".write(to: app.appendingPathComponent("New.swift"), atomically: true, encoding: .utf8)
-        let sources = Coverage.swiftSources(under: app.path).map { Coverage.relative($0, to: app.path) }
+        let sources = ProjectFiles(under: app.path).sources.map { Coverage.relative($0, to: app.path) }
         #expect(sources == ["Main.swift", "New.swift", "Vendored/Extra.swift"])
-        #expect(Coverage.packageDirectories(under: app.path).map { Coverage.relative($0, to: app.path) } == ["Vendored"])
+        #expect(ProjectFiles(under: app.path).packages.map { Coverage.relative($0, to: app.path) } == ["Vendored"])
     }
 
     // MARK: sourcekit-lsp's locations

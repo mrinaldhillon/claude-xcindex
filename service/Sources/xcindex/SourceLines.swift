@@ -19,11 +19,25 @@ final class SourceLines {
     /// The line's bytes, or nil when there is no such line to read.
     private func text(path: String, line: Int) -> ArraySlice<UInt8>? {
         if files[path] == nil {
-            files[path] = (try? Data(contentsOf: URL(fileURLWithPath: path)))
-                .map { Array($0).split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) }
+            files[path] = FileManager.default.contents(atPath: path).map { Self.lines(of: Array($0)) }
         }
         guard let lines = files[path] ?? nil, line >= 1, line <= lines.count else { return nil }
         return lines[line - 1]
+    }
+
+    private static func lines(of text: [UInt8]) -> [ArraySlice<UInt8>] {
+        var lines: [ArraySlice<UInt8>] = []
+        var start = 0
+        text.withUnsafeBytes { bytes in
+            while let base = bytes.baseAddress, start < bytes.count,
+                  let end = memchr(base + start, 0x0A, bytes.count - start) {
+                let offset = UnsafeRawPointer(end) - base
+                lines.append(text[start ..< offset])
+                start = offset + 1
+            }
+        }
+        lines.append(text[start...])
+        return lines
     }
 
     /// The places of the label `name` in the call at a line and column, or nil
@@ -62,13 +76,8 @@ final class SourceLines {
     func mentions(_ name: String, path: String) -> [String] {
         guard text(path: path, line: 1) != nil, let lines = files[path] ?? nil else { return [] }
         let needle = Array(name.utf8)
-        guard let first = needle.first else { return [] }
         return lines.enumerated().flatMap { number, line in
-            line.indices.filter { index in
-                line[index] == first && line[index...].starts(with: needle)
-                    && (index == line.startIndex || !Self.continuesIdentifier(line[index - 1]))
-                    && (index + needle.count >= line.endIndex || !Self.continuesIdentifier(line[index + needle.count]))
-            }.map { "\(number + 1):\($0 - line.startIndex + 1)" }
+            line.withUnsafeBytes { Coverage.words(needle, in: $0) }.map { "\(number + 1):\($0 + 1)" }
         }
     }
 

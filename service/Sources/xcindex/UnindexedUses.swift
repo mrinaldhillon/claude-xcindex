@@ -26,13 +26,14 @@ enum UnindexedUses {
     }
 
     /// Such uses of the symbol `usr`, named `fullName`, under `root`.
-    static func places(of usr: String, named fullName: String, querier: IndexQuerier, root: String) -> [Place] {
+    static func places(
+        of usr: String, named fullName: String, querier: IndexQuerier, root: String, sources: SourceLines = SourceLines()
+    ) -> [Place] {
         guard let symbol = querier.definition(of: usr) else { return [] }
         let isType = types.contains(symbol.symbol.kind)
         guard isType || values.contains(symbol.symbol.kind) else { return [] }
         let owner = querier.parent(of: symbol)?.name
         let name = RenamePlanner.baseName(of: fullName)
-        let sources = SourceLines()
         // Reading all the index has of a file is the slow part: most files are
         // told apart before it.
         var own: [String: Set<String>] = [:]
@@ -40,7 +41,7 @@ enum UnindexedUses {
             own[IndexQuerier.canonical(path), default: []]
                 .formUnion(rows.map { "\($0.location.line):\($0.location.utf8Column)" })
         }
-        return Coverage.files(Coverage.swiftSources(under: root), mentioning: name).flatMap { path -> [Place] in
+        return Coverage.files(querier.sources(under: root), mentioning: name).flatMap { path -> [Place] in
             let isUnread = querier.fileState(path) == .noUnit
             guard isType || isUnread || sources.hasConditions(path: path) else { return [] }
             let mentions = sources.mentions(name, path: path)
@@ -73,9 +74,11 @@ enum UnindexedUses {
     }
 
     /// `plan` with such uses, each yellow with the reason `not_in_index`.
-    static func adding(to plan: RenamePlan, querier: IndexQuerier, root: String?) -> RenamePlan {
+    static func adding(
+        to plan: RenamePlan, querier: IndexQuerier, root: String?, sources: SourceLines = SourceLines()
+    ) -> RenamePlan {
         guard let root else { return plan }
-        let found = places(of: plan.usr, named: plan.oldName, querier: querier, root: root).map { place in
+        let found = places(of: plan.usr, named: plan.oldName, querier: querier, root: root, sources: sources).map { place in
             RenameRange(
                 path: place.path, line: place.line, column: place.column, endColumn: place.endColumn,
                 tier: .yellowDisagreement, reasons: [.notInIndex], module: nil, source: .text

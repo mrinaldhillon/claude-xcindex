@@ -114,7 +114,9 @@ extension IndexQuerier {
         while let next = pending.popLast() {
             for base in directBases(of: next) + selfRequirements(ofProtocol: next) where found[base.usr] == nil {
                 found[base.usr] = base.kind
-                if base.kind == .protocol { pending.append(base.usr) }
+                // The standard library's (`s:s…`, `s:S…`) lead to none that is
+                // not here already, and are looked up in every file.
+                if base.kind == .protocol, !base.usr.hasPrefix("s:s"), !base.usr.hasPrefix("s:S") { pending.append(base.usr) }
             }
         }
         return found

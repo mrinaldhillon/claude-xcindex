@@ -38,8 +38,8 @@ struct RenamePlanner {
     /// True for a file that changed after the index last read it.
     let isStale: (String) -> Bool
     let isDisabled: Bool
-    /// Reads each range's line once per plan, for the name check.
-    private let sources = SourceLines()
+    /// Reads and parses each file once per plan.
+    let sources = SourceLines()
 
     /// `isDisabled` is injectable so tests can exercise the kill-switch
     /// branch without mutating process-global env state.

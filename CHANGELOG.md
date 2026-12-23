@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   tools' own descriptions and answers cannot say. A large rename can go to a
   general subagent, which can also build.
 
+### Changed
+- Answers come faster. On an app of 146 Swift files, against 2.2.8, the median
+  in milliseconds: `find_references` 281 to 26, `plan_rename` 274 to 30,
+  `find_symbol` 145 to 41, `blast_radius` 418 to 188, its slowest 9,277 to
+  1,131. The project's files are listed once per request, with git itself and
+  not its launcher; the `.build` folder is searched only where an index can be;
+  units and sources that have not changed are not gone through again; and
+  `blast_radius` reads each file's index record once.
+- `scripts/latency.py` measures the tools of two builds on a real project.
+
 ### Fixed
 - `find_overrides` follows overrides at every level, where it stopped at the
   first, and prints each one's USR. It gives an inherited implementation where
