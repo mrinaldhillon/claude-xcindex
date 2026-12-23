@@ -554,6 +554,10 @@ private struct StubBackend: RenamePlannerQueryBackend {
         []
     }
 
+    func findOverridden(usr _: String) -> [SymbolResult] {
+        []
+    }
+
     func occurrences(ofUSR _: String, roles _: SymbolRole) -> [SymbolOccurrence] {
         []
     }

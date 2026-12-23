@@ -82,10 +82,11 @@ newer unit, with nothing to reset between sessions.
 - `status` lists every stale file the index answers for.
 - `plan_rename` marks a range red when its file is stale
   (`file_newer_than_unit`) or when the old name no longer stands at its line
-  and column (`name_not_at_range`). The name check skips implicit
-  occurrences (compiler-generated: a macro expansion, an implied call),
-  `init`, `deinit`, `subscript` and `callAsFunction`; those keep their tier
-  unchecked and can be wrong, so read each before editing.
+  and column (`name_not_at_range`). A row the compiler generated where the
+  name is not written (a macro expansion, an implied call) is left out. A
+  name that cannot be compared with the text (an operator, `init`, `deinit`,
+  `subscript`, `callAsFunction`) is yellow (`name_not_checked`), so a green
+  range always had the old name read at it.
 - The `SessionStart` hook prints a cheap whole-project note: how many Swift
   files are newer than the store's newest write.
 
@@ -222,7 +223,7 @@ find_overrides(usr: "s:...")
 find_conformances(usr: "s:...")
 ```
 
-Skills train Claude to do this two-step: `find_symbol` first for
+The tools' descriptions and the skill ask Claude for this two-step: `find_symbol` first for
 disambiguation (if more than one `UserService` exists), then the
 USR-based tool. This matters because name-based lookups can be
 ambiguous — two unrelated modules might both define `User`. USR-based

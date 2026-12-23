@@ -116,8 +116,11 @@ actor RequestProcessor {
         do {
             let querier = try await makeQuerier(request)
             let found = querier.findOverrides(usr: usr)
-            let named = Self.naming(stale: querier, Response(occurrences: found))
-            return Self.covering(named, querier: querier, request: request, name: found.first?.symbolName)
+            let overridden = querier.findOverridden(usr: usr)
+            var named = Self.naming(stale: querier, Response(occurrences: found))
+            named.overridden = overridden
+            let name = found.first?.symbolName ?? overridden.first?.name
+            return Self.covering(named, querier: querier, request: request, name: name)
         } catch {
             return Response(error: error.localizedDescription)
         }

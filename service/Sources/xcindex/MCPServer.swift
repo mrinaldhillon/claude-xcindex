@@ -165,9 +165,11 @@ private enum ToolDefinitions {
 
     static let findOverrides = Tool(
         name: "find_overrides",
-        description: "Find all classes or structs that override a given method or property. " +
-            "Essential before changing a method signature in a base class. " +
-            "Pass the USR from find_symbol for the base method.",
+        description: "Find every override of a method or property, at every level, or every " +
+            "implementation of a protocol's requirement, each with its USR; and what the symbol itself " +
+            "overrides or implements. All of them change together in a rename or a signature change, " +
+            "and each is a symbol of its own: find_references by one's USR leaves out the callers of " +
+            "the others. Pass the USR from find_symbol.",
         inputSchema: Schema.object(
             properties: [
                 "usr": Schema.string(usrDescription),
@@ -240,17 +242,17 @@ private enum ToolDefinitions {
     static let planRename = Tool(
         name: "plan_rename",
         description: "Build a semantic rename plan for a Swift/ObjC symbol. Returns every " +
-            "reference site (including overrides) grouped by confidence tier: " +
-            "green-indexstore for direct refs, yellow-disagreement for " +
-            "operator/subscript/label cases whose range end cannot be verified " +
-            "from the index alone, red-stale where the old name no longer stands at the range " +
-            "or the file changed after the index last read it. The name check skips implicit " +
-            "occurrences, init, deinit, subscript and callAsFunction: those keep their tier " +
-            "unchecked, so read each before editing. " +
+            "reference site, with those of its overrides at every level and of what it overrides or " +
+            "implements, grouped by confidence tier: " +
+            "green where the old name was read at the range, yellow-disagreement where it could not be " +
+            "checked (an operator, init, deinit, subscript, callAsFunction) or sourcekit-lsp did not " +
+            "report the range, red-stale where the old name no longer stands at the range " +
+            "or the file changed after the index last read it. " +
             "NEVER edits source files; checking ranges with sourcekit-lsp may let it index into " +
             "the project's .build/index-build. The returned JSON plan is an input for a " +
             "subsequent sequence of Edit calls. Refuses on invalid identifiers, " +
-            "SDK symbols, synthesized members, or when XCINDEX_DISABLE_PLAN_RENAME=1.",
+            "SDK symbols and what overrides or implements one, synthesized members, or when " +
+            "XCINDEX_DISABLE_PLAN_RENAME=1.",
         inputSchema: Schema.object(
             properties: [
                 "usr": Schema.string(usrDescription),
@@ -497,38 +499,6 @@ enum Dispatcher {
         return .init(content: [text("\(occ.symbolName) defined at:\n  \(occ.path):\(occ.line):\(occ.column)\(noteSuffix)")])
     }
 
-    // MARK: find_overrides
-
-    private static func findOverrides(_ args: [String: Value], _ processor: RequestProcessor) async -> CallTool.Result {
-        guard let usr = args["usr"]?.stringValue, !usr.isEmpty else {
-            return error("find_overrides requires 'usr'")
-        }
-        let req = Request(
-            op: "findOverrides",
-            projectPath: args["projectPath"]?.stringValue,
-            indexStorePath: args["indexStorePath"]?.stringValue,
-            symbolName: nil,
-            usr: usr,
-            filePath: nil
-        )
-        let resp = await processor.handle(req)
-        if let err = resp.error {
-            return error(err)
-        }
-        let occurrences = resp.occurrences ?? []
-        if occurrences.isEmpty {
-            return .init(content: [text("No overrides found for USR '\(usr)'.")])
-        }
-        var lines = ["Found \(occurrences.count) override(s):\n"]
-        for occ in occurrences {
-            lines.append("  \(occ.path):\(occ.line)  (\(occ.symbolName))")
-        }
-        for note in [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].compactMap({ $0 }) {
-            lines.append("\n⚠️  \(note)")
-        }
-        return .init(content: [text(lines.joined(separator: "\n"))])
-    }
-
     // MARK: find_conformances
 
     private static func findConformances(_ args: [String: Value], _ processor: RequestProcessor) async -> CallTool.Result {
@@ -554,6 +524,51 @@ enum Dispatcher {
         var lines = ["Found \(occurrences.count) conformance(s):\n"]
         for occ in occurrences {
             lines.append("  \(occ.symbolName)  at \(occ.path):\(occ.line)")
+        }
+        for note in [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].compactMap({ $0 }) {
+            lines.append("\n⚠️  \(note)")
+        }
+        return .init(content: [text(lines.joined(separator: "\n"))])
+    }
+}
+
+// MARK: - find_overrides
+
+extension Dispatcher {
+    private static func findOverrides(_ args: [String: Value], _ processor: RequestProcessor) async -> CallTool.Result {
+        guard let usr = args["usr"]?.stringValue, !usr.isEmpty else {
+            return error("find_overrides requires 'usr'")
+        }
+        let req = Request(
+            op: "findOverrides",
+            projectPath: args["projectPath"]?.stringValue,
+            indexStorePath: args["indexStorePath"]?.stringValue,
+            symbolName: nil,
+            usr: usr,
+            filePath: nil
+        )
+        let resp = await processor.handle(req)
+        if let err = resp.error {
+            return error(err)
+        }
+        let occurrences = resp.occurrences ?? []
+        let overridden = resp.overridden ?? []
+        if occurrences.isEmpty, overridden.isEmpty {
+            return .init(content: [text("No overrides found for USR '\(usr)'.")])
+        }
+        var lines = [occurrences.isEmpty
+            ? "No overrides found for USR '\(usr)'."
+            : "Found \(occurrences.count) override(s) or implementation(s), at every level:\n"]
+        for occ in occurrences {
+            lines.append("  \(occ.path):\(occ.line)  (\(occ.symbolName))  \(occ.usr)")
+        }
+        if !overridden.isEmpty {
+            lines.append("\nThe symbol itself overrides or implements \(overridden.count):\n")
+            for symbol in overridden {
+                let site = symbol.definitionPath.map { "\($0):\(symbol.definitionLine ?? 0)" }
+                    ?? "not declared in the project (the SDK's, or a dependency's)"
+                lines.append("  \(site)  (\(symbol.name))  \(symbol.usr)")
+            }
         }
         for note in [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].compactMap({ $0 }) {
             lines.append("\n⚠️  \(note)")
@@ -870,9 +885,8 @@ extension Dispatcher {
               plan.warnings.contains(.reconciliationUnavailable) || plan.warnings.contains(.reconciliationEmpty)
         else { return nil }
         return "⚠️  Not reconciled with sourcekit-lsp: no range is confirmed by the compiler. Green "
-            + "ranges had the old name checked at their line and column, except implicit "
-            + "occurrences, init, deinit, subscript and callAsFunction, which are not checked. "
-            + "Review them before editing; see warnings."
+            + "ranges had the old name checked at their line and column. "
+            + "Review the others before editing; see warnings."
     }
 
     /// The note for an answer whose name also appears in Swift files the

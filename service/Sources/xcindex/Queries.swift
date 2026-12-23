@@ -221,37 +221,6 @@ final class IndexQuerier {
         )
     }
 
-    // MARK: - findOverrides
-
-    /// Symbols overriding the method/property `usr`, via the `overrideOf`
-    /// relation.
-    func findOverrides(usr: String) -> [OccurrenceResult] {
-        let related = occurrences(relatedToUSR: usr, roles: [.overrideOf])
-        var seen = Set<String>()
-        var results: [OccurrenceResult] = []
-
-        for occ in related {
-            guard !occ.location.isSystem else { continue }
-            let key = "\(occ.location.path):\(occ.location.line)"
-            guard seen.insert(key).inserted else { continue }
-            results.append(OccurrenceResult(
-                usr: occ.symbol.usr,
-                symbolName: occ.symbol.name,
-                path: occ.location.path,
-                line: occ.location.line,
-                column: occ.location.utf8Column,
-                roles: occ.roles.humanReadable
-            ))
-        }
-
-        return results.sorted {
-            if $0.path != $1.path {
-                return $0.path < $1.path
-            }
-            return $0.line < $1.line
-        }
-    }
-
     // MARK: - findConformances
 
     /// Types conforming to the protocol `usr`, one result per type at its
@@ -874,5 +843,85 @@ enum IndexQuerierError: LocalizedError {
             return "Could not locate IndexStore.framework. " +
                 "Ensure Xcode is installed at /Applications/Xcode.app."
         }
+    }
+}
+
+// MARK: - Overrides
+
+extension IndexQuerier {
+    // MARK: - findOverrides
+
+    /// Every symbol that overrides the method or property `usr`, or implements
+    /// the requirement `usr`, at every level: the index relates an override to
+    /// what it overrides directly, so an override of an override is reached
+    /// through the first. One row per place such a symbol is written.
+    ///
+    /// A type that conforms with an implementation it inherits has an implicit
+    /// row at the type's own name. Nothing is written there: the answer has the
+    /// inherited implementation where it is written, whichever type that is in.
+    func findOverrides(usr: String) -> [OccurrenceResult] {
+        var visited: Set<String> = [usr]
+        var pending = [usr]
+        var seen = Set<String>()
+        var results: [OccurrenceResult] = []
+
+        while let current = pending.popLast() {
+            for occ in occurrences(relatedToUSR: current, roles: [.overrideOf]) {
+                if visited.insert(occ.symbol.usr).inserted {
+                    pending.append(occ.symbol.usr)
+                }
+                let written = occ.roles.contains(.implicit)
+                    ? findDefinition(usr: occ.symbol.usr)
+                    : occ.location.isSystem ? nil : OccurrenceResult(
+                        usr: occ.symbol.usr,
+                        symbolName: occ.symbol.name,
+                        path: occ.location.path,
+                        line: occ.location.line,
+                        column: occ.location.utf8Column,
+                        roles: occ.roles.humanReadable
+                    )
+                guard let written, seen.insert("\(written.path):\(written.line)").inserted else { continue }
+                results.append(written)
+            }
+        }
+
+        return results.sorted {
+            if $0.path != $1.path {
+                return $0.path < $1.path
+            }
+            return $0.line < $1.line
+        }
+    }
+
+    // MARK: - findOverridden
+
+    /// Every symbol the method or property `usr` overrides or implements, at
+    /// every level, including what it implements for a type that inherits it.
+    /// `definitionPath` is nil for one the project's index does not declare:
+    /// the SDK's, or a binary dependency's.
+    func findOverridden(usr: String) -> [SymbolResult] {
+        var visited: Set<String> = [usr]
+        var pending = [usr]
+        var results: [SymbolResult] = []
+
+        while let current = pending.popLast() {
+            let related = occurrences(ofUSR: current, roles: [.overrideOf]).flatMap(\.relations)
+            for relation in related where relation.roles.contains(.overrideOf) {
+                let symbol = relation.symbol
+                guard visited.insert(symbol.usr).inserted else { continue }
+                pending.append(symbol.usr)
+                let definition = findDefinition(usr: symbol.usr)
+                results.append(SymbolResult(
+                    usr: symbol.usr,
+                    name: symbol.name,
+                    kind: symbol.kind.kindDescription,
+                    language: symbol.language.languageDescription,
+                    definitionPath: definition?.path,
+                    definitionLine: definition?.line
+                ))
+            }
+        }
+
+        return results.sorted { $0.usr < $1.usr }
     }
 }

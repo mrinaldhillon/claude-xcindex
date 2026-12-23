@@ -104,6 +104,8 @@ struct Response: Codable {
     var error: String?
     var symbols: [SymbolResult]?
     var occurrences: [OccurrenceResult]?
+    /// For find_overrides: what the asked symbol itself overrides or implements.
+    var overridden: [SymbolResult]?
     var status: StatusResult?
     var blastRadius: BlastRadiusResult?
     var renamePlan: RenamePlan?

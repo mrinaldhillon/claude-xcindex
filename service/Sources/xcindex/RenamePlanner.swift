@@ -8,7 +8,8 @@ import IndexStoreDB
 // caller after this returns). Per-occurrence classification:
 //   • old name not at the range  → red-stale (wins over every other tier)
 //   • file changed after its unit → red-stale
-//   • operator / non-identifier  → yellow-disagreement
+//   • name that cannot be read there → yellow-disagreement
+//   • row the compiler generated, name not there → left out
 //   • override / extension / ref → green-indexstore + reason (the override
 //     case carries .override or .conformanceWitness depending on the relation)
 
@@ -19,6 +20,7 @@ import IndexStoreDB
 protocol RenamePlannerQueryBackend {
     func findDefinition(usr: String) -> OccurrenceResult?
     func findOverrides(usr: String) -> [OccurrenceResult]
+    func findOverridden(usr: String) -> [SymbolResult]
     func occurrences(ofUSR usr: String, roles: SymbolRole) -> [SymbolOccurrence]
 }
 
@@ -77,7 +79,16 @@ struct RenamePlanner {
             return refusal
         }
 
-        let ranges = collectRanges(baseUSR: usr, oldName: oldName)
+        let family = overrideFamily(of: usr)
+        if let outside = family.outsideProject {
+            return RenamePlan.refused(
+                usr: usr, oldName: oldName, newName: newName,
+                generatedAt: generatedAt, indexFreshness: freshness,
+                refusal: RefusalReason.overridesSymbolOutsideProject(name: outside.name, usr: outside.usr).refusal()
+            )
+        }
+
+        let ranges = collectRanges(usrs: family.usrs, oldName: oldName)
         let staleFiles = Set(ranges.filter { $0.reasons.contains(.fileNewerThanUnit) }.map(\.path))
         return RenamePlan(
             usr: usr,
@@ -142,18 +153,33 @@ extension RenamePlanner {
         return nil
     }
 
-    /// Collect, dedupe, and order rename ranges for the base USR plus
-    /// every override USR. IndexStoreDB assigns separate USRs to
-    /// overriding declarations, so renaming the base means visiting each
-    /// override's occurrences independently. Protocol-default witnesses
-    /// are not followed here and land via LSP reconcile.
-    private func collectRanges(baseUSR: String, oldName: String) -> [RenameRange] {
-        var usrsToRename: [String] = [baseUSR]
-        usrsToRename.append(contentsOf: querier.findOverrides(usr: baseUSR).map(\.usr))
+    /// Every symbol that is renamed with `usr`: what it overrides or
+    /// implements, the overrides and implementations of those, and so on until
+    /// none is new. `outsideProject` is one of them the project does not
+    /// declare, whose name cannot change.
+    private func overrideFamily(of usr: String) -> (usrs: [String], outsideProject: SymbolResult?) {
+        var usrs = [usr]
+        var visited: Set<String> = [usr]
+        var next = 0
+        while next < usrs.count {
+            let overridden = querier.findOverridden(usr: usrs[next])
+            if let outside = overridden.first(where: { $0.definitionPath.map(isSDKPath) ?? true }) {
+                return (usrs, outside)
+            }
+            let related = overridden.map(\.usr) + querier.findOverrides(usr: usrs[next]).map(\.usr)
+            usrs += related.filter { visited.insert($0).inserted }
+            next += 1
+        }
+        return (usrs, nil)
+    }
 
+    /// Collect, dedupe, and order rename ranges for `usrs`. IndexStoreDB
+    /// assigns separate USRs to overriding declarations, so each one's
+    /// occurrences are visited independently.
+    private func collectRanges(usrs: [String], oldName: String) -> [RenameRange] {
         // Same role set as findRefs so the two tools stay consistent.
         var occurrences: [SymbolOccurrence] = []
-        for targetUSR in usrsToRename {
+        for targetUSR in usrs {
             occurrences.append(contentsOf: querier.occurrences(
                 ofUSR: targetUSR,
                 roles: [.definition, .declaration, .reference, .call, .read, .write, .overrideOf]
@@ -165,9 +191,17 @@ extension RenamePlanner {
         var ranges: [RenameRange] = []
         for occ in occurrences {
             guard !occ.location.isSystem else { continue }
+            let range = buildRange(occ: occ, oldName: oldName)
+            // A row the compiler generated (`Self(...)`, a macro call, a class
+            // that inherits an implementation) where the name is not written:
+            // there is nothing to rename, unless the file has changed since.
+            if occ.roles.contains(.implicit), range.reasons.contains(.nameNotAtRange),
+               !range.reasons.contains(.fileNewerThanUnit) {
+                continue
+            }
             let key = "\(occ.location.path):\(occ.location.line):\(occ.location.utf8Column)"
             guard seen.insert(key).inserted else { continue }
-            ranges.append(buildRange(occ: occ, oldName: oldName))
+            ranges.append(range)
         }
 
         ranges.sort(by: RenameRange.locationOrder)
@@ -215,15 +249,19 @@ extension RenamePlanner {
 
         // A file that changed after its unit, or a range whose line no
         // longer holds the old name, is not safe to edit as it stands: red
-        // wins over every other tier. A name that cannot be checked by text
-        // (an implicit occurrence, init, subscript, callAsFunction) keeps
-        // its tier rather than being judged.
+        // wins over every other tier. Green means the name was read there, so
+        // a name that cannot be checked by text (an operator, init, subscript,
+        // callAsFunction, a file that cannot be read) is yellow.
+        let holds = sources.holds(name: baseName, path: path, line: line, column: column)
+        if holds == nil {
+            tier = .yellowDisagreement
+            reasons.append(.nameNotChecked)
+        }
         if isStale(path) {
             tier = .redStale
             reasons.append(.fileNewerThanUnit)
         }
-        if !occ.roles.contains(.implicit),
-           sources.holds(name: baseName, path: path, line: line, column: column) == false {
+        if holds == false {
             tier = .redStale
             reasons.append(.nameNotAtRange)
         }
@@ -276,7 +314,7 @@ extension RenamePlanner {
     ///   • indexstore ∩ LSP agree            → green-verified
     ///   • indexstore only (LSP didn't see)  → yellow-disagreement (source=indexstore)
     ///   • LSP only (indexstore didn't see)  → yellow-lsp-only (source=sourcekit-lsp)
-    ///   • red-stale ranges stay red-stale
+    ///   • red-stale ranges stay red-stale, and unchecked names yellow
     ///
     /// URIs are realpath-normalized on both sides so `/private/var/...`
     /// matches `/var/...`. An empty `lspLocations` array with
@@ -341,7 +379,9 @@ extension RenamePlanner {
         _ ranges: [RenameRange], lspKeys: Set<String>
     ) -> [RenameRange] {
         ranges.map { range in
-            if range.tier == .redStale {
+            // LSP agrees on where a use starts, not on what is written there:
+            // for `init` it reports the type's name.
+            if range.tier == .redStale || range.reasons.contains(.nameNotChecked) {
                 return range
             }
             if lspKeys.contains(rangeKey(range)) {
@@ -545,7 +585,12 @@ final class SourceLines {
     /// for `callAsFunction`) or not at all.
     static let uncheckable: Set<String> = ["init", "deinit", "subscript", "callAsFunction"]
 
-    /// Whether `name` starts at `line`:`column` (1-based, UTF-8 bytes),
+    private static func continuesIdentifier(_ byte: UInt8) -> Bool {
+        byte >= 0x80 || byte == UInt8(ascii: "_") || Character(UnicodeScalar(byte)).isLetter
+            || Character(UnicodeScalar(byte)).isNumber
+    }
+
+    /// Whether `name` stands at `line`:`column` (1-based, UTF-8 bytes),
     /// optionally inside backticks; nil when that cannot be judged.
     func holds(name: String, path: String, line: Int, column: Int) -> Bool? {
         guard !name.isEmpty, !Self.uncheckable.contains(name),
@@ -563,7 +608,10 @@ final class SourceLines {
         if start < text.endIndex, text[start] == UInt8(ascii: "`") {
             start += 1
         }
-        return text[start...].starts(with: Array(name.utf8))
+        let rest = text[start...]
+        guard rest.starts(with: Array(name.utf8)) else { return false }
+        // The name ends there: `ThingBase` does not hold `Thing`.
+        return !(rest.dropFirst(name.utf8.count).first.map(Self.continuesIdentifier) ?? false)
     }
 }
 
@@ -675,6 +723,7 @@ enum RenameReason: String, Codable {
     case lspDidNotEcho = "lsp_did_not_echo"
     case fileNewerThanUnit = "file_newer_than_unit"
     case nameNotAtRange = "name_not_at_range"
+    case nameNotChecked = "name_not_checked"
     case sdkSymbol = "sdk_symbol"
     case rangeEndComputedUnverified = "range_end_computed_unverified"
     case compileCommandsMissing = "compile_commands_missing"
@@ -741,6 +790,7 @@ enum RefusalReason {
     case invalidIdentifier(details: String)
     case synthesizedSymbolNotRenameable
     case sdkSymbolRename(defPath: String)
+    case overridesSymbolOutsideProject(name: String, usr: String)
     case usrNotFound(usr: String)
 
     func refusal() -> Refusal {
@@ -768,6 +818,12 @@ enum RefusalReason {
                 reason: "sdk_symbol_rename",
                 message: "The symbol's canonical declaration lives in an SDK at \(path). SDK symbols cannot be renamed from an application project.",
                 remediation: "If you meant to rename a local symbol of the same name, use find_symbol to disambiguate and pick the non-SDK USR."
+            )
+        case .overridesSymbolOutsideProject(let name, let usr):
+            return Refusal(
+                reason: "overrides_symbol_outside_project",
+                message: "The symbol, or one renamed with it, overrides or implements \(name) (\(usr)), which the project does not declare: it is the SDK's or a dependency's, and its name cannot change.",
+                remediation: "Keep the name. If the override or conformance is meant to go, list the sites with find_overrides and find_references, and edit them by hand."
             )
         case .usrNotFound(let usr):
             return Refusal(

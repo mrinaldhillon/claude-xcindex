@@ -151,12 +151,12 @@ struct KardiyaReviewTests {
 
     // MARK: plan_rename's text
 
-    @Test("a plan not checked by sourcekit-lsp names what the text check skips")
-    func planTextNamesWhatIsNotChecked() async throws {
+    @Test("a plan not checked by sourcekit-lsp says its green ranges were read in the source")
+    func planTextSaysWhatWasChecked() async throws {
         let (package, built) = try Self.build()
         defer { try? FileManager.default.removeItem(at: package); built.cleanup() }
         let text = try await PlanRenameHardeningTests.plan(built.storePath, PlanRenameHardeningTests.processorWithoutLSP())
-        #expect(text.contains("implicit occurrences"))
+        #expect(text.contains("Green ranges had the old name checked at their line and column."))
         #expect(!text.contains("were checked against the files' text, not confirmed"))
     }
 }

@@ -3,7 +3,7 @@
 Every tool lives under the `mcp__xcindex__*` MCP namespace for a
 project-level `.mcp.json` install, or `mcp__plugin_xcindex_xcindex__*` for a
 plugin/marketplace install. You won't
-usually call them by name — the plugin's skills trigger them from
+usually call them by name — Claude picks them from
 natural-language questions — but this page documents the surface for
 anyone building automations, writing their own skills, or debugging.
 
@@ -125,11 +125,15 @@ or `null` if not found.
 
 ## `find_overrides`
 
-Given a method's USR, find all overriding implementations in
-subclasses. Essential before changing a method signature.
+Given the USR of a method or property, find every override of it, at every
+level, or every implementation of a protocol's requirement, each where it is
+written and with its own USR. A type that conforms with an implementation it
+inherits is answered with that implementation. The answer also lists what the
+symbol itself overrides or implements, and which of those the project does not
+declare. They all change together in a rename or a signature change.
 
 **Input**
-- `usr: string` (required) — USR of the base method.
+- `usr: string` (required) — USR of the method or property.
 
 **Output** — array of occurrences (same shape as `find_references`).
 
@@ -239,7 +243,8 @@ answers whose name appears in one name it too.
 ## `plan_rename`
 
 Build a semantic rename plan for a symbol identified by USR. Returns
-every reference site (including overrides) grouped by confidence tier
+every reference site, with those of its overrides at every level and of
+what it overrides or implements, grouped by confidence tier
 so the caller can decide what to auto-apply versus flag for review.
 **Never mutates files** — the JSON plan is an input for subsequent
 `Edit` calls.
@@ -310,9 +315,9 @@ discoverable inside the plan itself.
 
 | Tier                  | Meaning                                                      |
 | --------------------- | ------------------------------------------------------------ |
-| `green-verified`      | Indexstore and sourcekit-lsp agree. Read it before editing: implicit rows are not checked against the text. |
-| `green-indexstore`    | Indexstore-only match; LSP not consulted or returned empty.  |
-| `yellow-disagreement` | Indexstore and LSP disagree, or range end unverifiable.      |
+| `green-verified`      | The old name was read at the range, and sourcekit-lsp reports it too. |
+| `green-indexstore`    | The old name was read at the range; LSP not consulted or returned empty. |
+| `yellow-disagreement` | LSP does not report the range, or the name could not be checked there. Read it before editing. |
 | `yellow-lsp-only`     | LSP found this range but indexstore didn't (macro sites).    |
 | `red-stale`           | The old name is not at the range, or the file changed after the index last read it. Do not apply as is. |
 
@@ -327,6 +332,9 @@ with `{reason, message, remediation}`. Known reasons:
 - `synthesized_symbol_not_renameable` — the USR resolves to a
   compiler-synthesized member with no source range.
 - `sdk_symbol_rename` — the declaration lives in an SDK path.
+- `overrides_symbol_outside_project` — the symbol, or one renamed with it,
+  overrides or implements a symbol the project does not declare (the SDK's or
+  a dependency's), whose name cannot change.
 - `usr_not_found` — the USR has no definition in this index.
   Rebuild or re-resolve with `find_symbol`.
 
@@ -352,8 +360,11 @@ was classified. Known codes:
 - `file_newer_than_unit` — the file changed after the index last read it.
 - `name_not_at_range` — the old name does not stand at this line and
   column of the file as it is now (an older build's line, or a reference
-  written another way, such as `Self`). Not checked for `init`, `deinit`,
-  `subscript`, `callAsFunction` and implicit occurrences.
+  written another way, such as `Self`). A row the compiler generated is
+  left out of the plan instead, since nothing is written there.
+- `name_not_checked` — the name cannot be compared with the text: an operator,
+  `init`, `deinit`, `subscript`, `callAsFunction`, or a file that cannot be
+  read. The range is yellow, and stays so when LSP agrees.
 - `range_end_computed_unverified` — identifier byte length could
   not be verified (operators, subscripts, labels).
 - `sdk_symbol`, `synthesized_symbol`, `objc_bridge`,
