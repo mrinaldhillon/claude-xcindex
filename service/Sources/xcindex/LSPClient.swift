@@ -193,6 +193,24 @@ actor LSPClient {
 
     // MARK: - References query
 
+    /// Give the server the file's text as it is on disk, once. Files changed
+    /// after their unit are tiered as red-stale by the planner, not synced here.
+    private func open(_ fileURL: URL) throws -> DocumentURI {
+        let uri = DocumentURI(fileURL)
+        guard !openedDocuments.contains(uri) else { return uri }
+        let text: String
+        do {
+            text = try String(contentsOf: fileURL, encoding: .utf8)
+        } catch {
+            throw LSPClientError.fileReadFailed(path: fileURL.path, underlying: error.localizedDescription)
+        }
+        connection.send(DidOpenTextDocumentNotification(textDocument: TextDocumentItem(
+            uri: uri, language: Self.inferLanguage(fileURL: fileURL), version: 0, text: text
+        )))
+        openedDocuments.insert(uri)
+        return uri
+    }
+
     /// Query sourcekit-lsp for every reference to the symbol declared
     /// at `position` inside `fileURL`. Opens the file first (required
     /// for the server to parse and index it), then issues
@@ -228,31 +246,7 @@ actor LSPClient {
             throw LSPClientError.processTerminated
         }
 
-        // Reads current on-disk contents; files changed after their unit are
-        // tiered as red-stale by the planner, not synced here.
-        let uri = DocumentURI(fileURL)
-        if !openedDocuments.contains(uri) {
-            let text: String
-            do {
-                text = try String(contentsOf: fileURL, encoding: .utf8)
-            } catch {
-                throw LSPClientError.fileReadFailed(
-                    path: fileURL.path,
-                    underlying: error.localizedDescription
-                )
-            }
-            let language = Self.inferLanguage(fileURL: fileURL)
-            connection.send(DidOpenTextDocumentNotification(
-                textDocument: TextDocumentItem(
-                    uri: uri,
-                    language: language,
-                    version: 0,
-                    text: text
-                )
-            ))
-            openedDocuments.insert(uri)
-        }
-
+        let uri = try open(fileURL)
         let request = ReferencesRequest(
             textDocument: TextDocumentIdentifier(uri),
             position: position,

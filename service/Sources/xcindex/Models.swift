@@ -119,6 +119,10 @@ struct Response: Codable {
     /// Files whose code for another platform the index has not read since
     /// they changed, that mention the name asked about.
     var otherPlatformFiles: [String]?
+    /// For find_references of one symbol: `file:line:column` of the places in
+    /// files the index has read where the source has the name and the index no
+    /// symbol of it (`UnindexedUses`).
+    var unindexedUses: [String]?
     /// Swift files the index has no unit for that mention the name asked
     /// about (relative to the project root); for blast_radius, all of them.
     var uncoveredFiles: [String]?

@@ -33,11 +33,12 @@ description: How to read Xcode's symbol index for Swift and Objective-C with the
    index leaves out.
 4. For a rename, `plan_rename` does steps 1 and 2 in one call. It is optional: where a
    project denies it, go on without it. Green ranges had the name read at them; read the
-   others before editing.
+   others, and their reasons, before editing.
 5. If the user asked for a plan, stop here and give them the sites, the risks and the tests
    that cover them.
 6. Edit, then build and run the covering tests. Search the old name once more, and report
    every place it still stands.
 
 `@objc` names, string selectors, `Codable` keys and persisted names are read outside the
-compiler: a rename can build and still break them. Name any you find.
+compiler: a rename can build and still break them. Name any you find, and keep the old name
+for stored data (a raw value, a coding key).

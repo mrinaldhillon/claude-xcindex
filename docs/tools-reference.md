@@ -106,7 +106,9 @@ the header counts them among all the references, shown or not.
 ```
 
 Results are deduplicated by `(path, line, column)` and sorted by
-`path`, then `line`, then `column`.
+`path`, then `line`, then `column`. For one symbol, a note lists the places
+in files the index has read where the source has the name and the index no
+symbol of it: uses the compiler left out, or another symbol of that name.
 
 ---
 
@@ -244,7 +246,9 @@ answers whose name appears in one name it too.
 
 Build a semantic rename plan for a symbol identified by USR. Returns
 every reference site, with those of its overrides at every level and of
-what it overrides or implements, grouped by confidence tier
+what it overrides or implements, a stored property's labels at the calls of
+its struct's memberwise initializer, its coding key, and the `$name` and
+`_name` a macro such as `@State` makes of it, grouped by confidence tier
 so the caller can decide what to auto-apply versus flag for review.
 **Never mutates files** — the JSON plan is an input for subsequent
 `Edit` calls.
@@ -301,15 +305,9 @@ rest.
 
 ### Column encoding
 
-For `source: "indexstore"` ranges, `column` and `endColumn` are
-1-indexed **UTF-8 byte columns** (IndexStoreDB native). For
-`source: "sourcekit-lsp"` ranges — only emitted at the
-`yellow-lsp-only` tier today — they are 1-indexed **UTF-16 code
-units** (LSP native). The two coincide for pure-ASCII lines. Lines
-containing non-ASCII content need manual verification before a
-byte-oriented edit; `yellow-lsp-only` already flags that requirement
-and `reasons` carries `sourcekit_lsp_only` so the provenance is
-discoverable inside the plan itself.
+`column` and `endColumn` are 1-indexed **UTF-8 byte columns**, whichever
+source a range is from; sourcekit-lsp's UTF-16 offsets are converted. The
+range covers a name's backticks, so the new name replaces it whole.
 
 ### Tiers
 
@@ -317,7 +315,7 @@ discoverable inside the plan itself.
 | --------------------- | ------------------------------------------------------------ |
 | `green-verified`      | The old name was read at the range, and sourcekit-lsp reports it too. |
 | `green-indexstore`    | The old name was read at the range; LSP not consulted or returned empty. |
-| `yellow-disagreement` | LSP does not report the range, or the name could not be checked there. Read it before editing. |
+| `yellow-disagreement` | LSP does not report the range, the name could not be checked there, or it is not in the index, is also stored data, or has the other language's name (see its reasons). Read it before editing. |
 | `yellow-lsp-only`     | LSP found this range but indexstore didn't (macro sites).    |
 | `red-stale`           | The old name is not at the range, or the file changed after the index last read it. Do not apply as is. |
 
@@ -335,6 +333,10 @@ with `{reason, message, remediation}`. Known reasons:
 - `overrides_symbol_outside_project` — the symbol, or one renamed with it,
   overrides or implements a symbol the project does not declare (the SDK's or
   a dependency's), whose name cannot change.
+- `not_a_plain_identifier` — an operator, or `init`, `deinit`, `subscript` or
+  `callAsFunction`, whose uses are written without the name.
+- `local_symbol` — a parameter: the index does not hold all its uses.
+- `generated_source` — declared in a file the build generates.
 - `usr_not_found` — the USR has no definition in this index.
   Rebuild or re-resolve with `find_symbol`.
 
@@ -362,12 +364,28 @@ was classified. Known codes:
   column of the file as it is now (an older build's line, or a reference
   written another way, such as `Self`). A row the compiler generated is
   left out of the plan instead, since nothing is written there.
-- `name_not_checked` — the name cannot be compared with the text: an operator,
-  `init`, `deinit`, `subscript`, `callAsFunction`, or a file that cannot be
-  read. The range is yellow, and stays so when LSP agrees.
+- `name_not_checked` — the file cannot be read to compare the name. The range
+  is yellow, and stays so when LSP agrees.
+- `memberwise_label` — a stored property's label at a call of the struct's
+  memberwise initializer, read in the source: the index does not always hold it.
+- `name_is_stored` — the declaration of a name that is also data: a Codable
+  property without `CodingKeys`, a `String` or Codable case without a raw
+  value, a SwiftData model or its property. Renamed alone, the code builds and
+  older data no longer reads; keep the old name as a raw value, a coding key or
+  `@Attribute(originalName:)`.
+- `not_in_index` — found by reading the project's Swift sources, at a place
+  where the index has no symbol of that name (`source` is `text`): the compiler
+  leaves some uses out, such as a typed error in a function type, and holds none
+  under an `#if` that was not compiled or in a file of no target. For a type,
+  every such word in code; for a member, only one after a dot in code the index
+  has not read. It can be another symbol of the same name.
+- `generated_source` — a use in a file the build generates. Red: an edit there
+  does not last.
+- `objc_bridge` — the site has the other language's name for the symbol (Swift
+  imports `fetchWithID:` as `fetch(withID:)`).
 - `range_end_computed_unverified` — identifier byte length could
   not be verified (operators, subscripts, labels).
-- `sdk_symbol`, `synthesized_symbol`, `objc_bridge`,
+- `sdk_symbol`, `synthesized_symbol`,
   `compile_commands_missing`, `file_newer_than_unit` — additional
   downgrade annotations.
 
@@ -390,6 +408,8 @@ reconciliation. Common codes:
 - `sourcekit_lsp_protocol_error` — server returned an LSP `ResponseError`.
 - `sourcekit_lsp_error` — catch-all for unexpected error types; see stderr.
 - `lsp_file_read_failed` — could not read the declaration file for `didOpen`.
+- `call_labels_not_read` — a call of a memberwise initializer could not be
+  read to its end; a label there may be missing.
 - `uses_outside_index` — the old name also appears in Swift files the index
   has no unit for, or whose code for another platform it has not read since
   they changed (listed after the plan); uses there may not be in it.

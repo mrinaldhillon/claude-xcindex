@@ -64,6 +64,11 @@ The source tree:
   file, module, output file, write time) and chooses the ones that answer:
   per main file and module, every unit at least as new as the source, else
   the newest; none for a source that is gone.
+- `service/Sources/xcindex/RenamePlanner.swift` — `plan_rename`: the family of
+  symbols renamed together, and a tier and reasons per range. Its helpers:
+  `SourceLines.swift` and `SwiftText.swift` (read the source at a range, for a
+  label, or for a word), `StoredNames.swift` (names that are also data),
+  `UnindexedUses.swift` (uses the index leaves out), `RenameRefusal.swift`.
 - `service/Sources/xcindex/DerivedData.swift` — resolves the IndexStore
   DataStore path from a project path.
 - `service/Sources/xcindex/Models.swift` — internal wire types used by

@@ -46,11 +46,20 @@ enum Coverage {
     private static func gitSwiftFiles(under root: String) -> [String]? {
         guard runCommand("/usr/bin/git", args: ["-C", root, "rev-parse", "--is-inside-work-tree"])?
             .trimmingCharacters(in: .whitespacesAndNewlines) == "true",
-            let out = runCommand("/usr/bin/git", args: [
-                "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.swift"
-            ])
+            let found = gitFiles(under: root, matching: ["*.swift"])
         else { return nil }
-        return out.split(separator: "\0").map { (root as NSString).appendingPathComponent(String($0)) }
+        return found
+    }
+
+    /// The tracked files, those of submodules included, and the unignored new
+    /// ones that match `patterns`; git lists the two in separate calls. Another
+    /// clone or worktree nested under `root` is not the project's.
+    private static func gitFiles(under root: String, matching patterns: [String]) -> [String]? {
+        let list = ["-C", root, "ls-files", "-z"]
+        guard let tracked = runCommand("/usr/bin/git", args: list + ["--cached", "--recurse-submodules", "--"] + patterns),
+              let new = runCommand("/usr/bin/git", args: list + ["--others", "--exclude-standard", "--"] + patterns)
+        else { return nil }
+        return Set((tracked + new).split(separator: "\0")).map { (root as NSString).appendingPathComponent(String($0)) }
     }
 
     private static func walkSwiftFiles(under root: String) -> [String] {
@@ -181,11 +190,8 @@ enum Coverage {
     static func packageDirectories(under root: String) -> [String] {
         let manifests: [String] = if runCommand("/usr/bin/git", args: ["-C", root, "rev-parse", "--is-inside-work-tree"])?
             .trimmingCharacters(in: .whitespacesAndNewlines) == "true",
-            let out = runCommand("/usr/bin/git", args: [
-                "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
-                "--", "Package.swift", "**/Package.swift"
-            ]) {
-            out.split(separator: "\0").map { (root as NSString).appendingPathComponent(String($0)) }
+            let found = gitFiles(under: root, matching: ["Package.swift", "**/Package.swift"]) {
+            found
         } else {
             walkFiles(named: "Package.swift", under: root)
         }

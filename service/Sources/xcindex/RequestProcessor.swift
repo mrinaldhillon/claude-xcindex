@@ -66,6 +66,13 @@ actor RequestProcessor {
             // Name each symbol in the answer, so rows of same-named symbols
             // can be told apart.
             found.symbols = Set(occurrences.map(\.usr)).sorted().compactMap { querier.symbolSummary(usr: $0) }
+            if let symbol = found.symbols?.first, found.symbols?.count == 1,
+               let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath) {
+                // A file with no unit is named by the note on those.
+                found.unindexedUses = UnindexedUses.places(of: symbol.usr, named: symbol.name, querier: querier, root: root)
+                    .filter { querier.fileState($0.path) != .noUnit }
+                    .map { "\(Coverage.relative($0.path, to: root)):\($0.line):\($0.column)" }
+            }
             return Self.covering(
                 found, querier: querier, request: request, name: symbolName ?? occurrences.first?.symbolName
             )
@@ -264,11 +271,13 @@ actor RequestProcessor {
                 request: request,
                 querier: querier
             )
+            let root = Coverage.projectRoot(projectPath: request.projectPath, storePath: querier.storePath)
+            let whole = UnindexedUses.adding(to: reconciled, querier: querier, root: root)
             var response = Self.covering(
-                Response(renamePlan: reconciled), querier: querier, request: request, name: reconciled.oldName
+                Response(renamePlan: whole), querier: querier, request: request, name: whole.oldName
             )
             if response.uncoveredFiles != nil || response.otherPlatformFiles != nil {
-                response.renamePlan = withWarnings(reconciled, appending: [.usesOutsideIndex])
+                response.renamePlan = withWarnings(whole, appending: [.usesOutsideIndex])
             }
             response.staleFiles = staleInPlan
             response.staleRebuiltByPackage = staleInPlan.filter(querier.rebuiltByPackageOnly)
@@ -355,10 +364,11 @@ extension RequestProcessor {
     private func queryReferences(
         client: LSPClient, workspaceRoot: URL, def: OccurrenceResult
     ) async throws -> [LSPRefLocation] {
-        // IndexStoreDB is 1-indexed UTF-8; LSP is 0-indexed UTF-16. The
-        // -1 alignment only holds exactly for ASCII identifiers;
-        // non-ASCII names are already flagged yellow in the planner.
-        let position = Position(line: def.line - 1, utf16index: def.column - 1)
+        // IndexStoreDB is 1-indexed UTF-8; LSP is 0-indexed UTF-16.
+        let position = Position(
+            line: def.line - 1,
+            utf16index: SourceLines().utf16Offset(path: def.path, line: def.line, utf8Column: def.column)
+        )
         let fileURL = URL(fileURLWithPath: def.path)
         let locations: [Location]
         do {

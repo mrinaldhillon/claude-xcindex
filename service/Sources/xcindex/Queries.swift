@@ -51,7 +51,7 @@ final class IndexQuerier {
         stores.flatMap { $0.db.occurrences(ofUSR: usr, roles: roles) }
     }
 
-    private func occurrences(relatedToUSR usr: String, roles: SymbolRole) -> [SymbolOccurrence] {
+    func occurrences(relatedToUSR usr: String, roles: SymbolRole) -> [SymbolOccurrence] {
         stores.flatMap { $0.db.occurrences(relatedToUSR: usr, roles: roles) }
     }
 
@@ -445,8 +445,15 @@ extension IndexQuerier {
     /// Xcode re-indexes it.
     func fileState(_ path: String) -> FileState {
         guard let modified = UnitTable.fileModified(path) else { return .missing }
-        guard let written = newestUnitWrite[Self.canonical(path)] else { return .noUnit }
+        guard let written = newestUnitWrite[Self.canonical(path)] ?? newestIncludingUnitWrite(path) else { return .noUnit }
         return modified > written ? .stale : .current
+    }
+
+    /// The newest write of a unit that includes the header `path`, which has
+    /// no unit of its own.
+    private func newestIncludingUnitWrite(_ path: String) -> Date? {
+        guard !path.hasSuffix(".swift") else { return nil }
+        return stores.compactMap { $0.db.dateOfLatestUnitFor(filePath: path) }.max()
     }
 
     /// The stale files among `paths`, each once, sorted.
@@ -890,6 +897,60 @@ extension IndexQuerier {
                 return $0.path < $1.path
             }
             return $0.line < $1.line
+        }
+    }
+
+    // MARK: - memberwiseCalls
+
+    /// The calls of the initializers the compiler gives the struct that
+    /// stores the property `usr`, where the property's name is a label. The
+    /// index has such an initializer as an implicit constructor of the struct.
+    func memberwiseCalls(ofProperty usr: String) -> [SymbolOccurrence] {
+        guard let property = occurrences(ofUSR: usr, roles: [.definition]).first,
+              property.symbol.kind == .instanceProperty else { return [] }
+        let structs = property.relations.filter { $0.roles.contains(.childOf) && $0.symbol.kind == .struct }
+        var initializers = Set<String>()
+        for parent in structs {
+            for member in occurrences(relatedToUSR: parent.symbol.usr, roles: [.childOf])
+                where member.symbol.kind == .constructor && member.roles.contains(.implicit) {
+                let labels = member.symbol.name.split(separator: "(").last?.split(separator: ":") ?? []
+                if labels.contains(Substring(property.symbol.name)) {
+                    initializers.insert(member.symbol.usr)
+                }
+            }
+        }
+        return initializers.sorted().flatMap { occurrences(ofUSR: $0, roles: [.reference, .call]) }
+            .filter { !$0.location.isSystem && !$0.roles.contains(.implicit) }
+    }
+
+    // MARK: - macroCompanions
+
+    /// The variables a macro makes of the variable `usr` under its name with a
+    /// mark before it: `$count` and `_count` for SwiftUI's `@State var count`,
+    /// `$asker` for a `@TaskLocal`. One the source declares is no companion.
+    ///
+    /// Found by name and place, since the index does not relate them: the
+    /// compiler's row for one is at the attribute, between the variable and
+    /// whatever of the same name is declared before it.
+    func macroCompanions(ofProperty usr: String) -> [String] {
+        let variables: Set<IndexSymbolKind> = [.instanceProperty, .staticProperty, .classProperty, .variable]
+        guard let variable = definition(of: usr), variables.contains(variable.symbol.kind) else { return [] }
+        let (name, place) = (variable.symbol.name, variable.location)
+        func position(_ location: SymbolLocation) -> (Int, Int) { (location.line, location.utf8Column) }
+        func canonical(_ name: String) -> Set<String> {
+            Set(stores.flatMap { $0.db.canonicalOccurrences(ofName: name) }.map(\.symbol.usr))
+        }
+        let before = canonical(name).filter { $0 != usr }.compactMap { definition(of: $0)?.location }
+            .filter { $0.path == place.path && position($0) < position(place) }.map(position).max { $0 < $1 } ?? (0, 0)
+        return ["$", "_"].flatMap { mark in
+            canonical(mark + name).filter { candidate in
+                let rows = occurrences(ofUSR: candidate, roles: .all)
+                return rows.allSatisfy { !$0.roles.contains(.definition) || $0.roles.contains(.implicit) }
+                    && rows.contains { row in
+                        row.roles.contains(.implicit) && row.location.path == place.path
+                            && position(row.location) > before && position(row.location) <= position(place)
+                    }
+            }.sorted()
         }
     }
 

@@ -21,6 +21,10 @@ protocol RenamePlannerQueryBackend {
     func findDefinition(usr: String) -> OccurrenceResult?
     func findOverrides(usr: String) -> [OccurrenceResult]
     func findOverridden(usr: String) -> [SymbolResult]
+    func memberwiseCalls(ofProperty usr: String) -> [SymbolOccurrence]
+    func macroCompanions(ofProperty usr: String) -> [String]
+    func codingCounterparts(of usr: String) -> [String]
+    func nameIsStored(usr: String) -> Bool
     func occurrences(ofUSR usr: String, roles: SymbolRole) -> [SymbolOccurrence]
 }
 
@@ -88,7 +92,8 @@ struct RenamePlanner {
             )
         }
 
-        let ranges = collectRanges(usrs: family.usrs, oldName: oldName)
+        let labels = memberwiseLabels(usrs: family.usrs, name: Self.baseName(of: oldName))
+        let ranges = Self.merged(collectRanges(usrs: family.usrs, oldName: oldName), labels.ranges)
         let staleFiles = Set(ranges.filter { $0.reasons.contains(.fileNewerThanUnit) }.map(\.path))
         return RenamePlan(
             usr: usr,
@@ -99,7 +104,7 @@ struct RenamePlanner {
             ranges: ranges,
             summary: PlanSummary.counting(ranges),
             refusal: nil,
-            warnings: []
+            warnings: labels.allRead ? [] : [.callLabelsNotRead]
         )
     }
 }
@@ -136,6 +141,20 @@ extension RenamePlanner {
         generatedAt: String, freshness: IndexFreshness
     ) -> RenamePlan? {
         let oldName = def.symbolName
+        if let reason = unrenameableReason(usr: usr, name: Self.baseName(of: oldName)) {
+            return RenamePlan.refused(
+                usr: usr, oldName: oldName, newName: newName,
+                generatedAt: generatedAt, indexFreshness: freshness,
+                refusal: reason.refusal()
+            )
+        }
+        if Self.isGenerated(def.path) {
+            return RenamePlan.refused(
+                usr: usr, oldName: oldName, newName: newName,
+                generatedAt: generatedAt, indexFreshness: freshness,
+                refusal: RefusalReason.generatedSource(path: def.path).refusal()
+            )
+        }
         if isSDKPath(def.path) {
             return RenamePlan.refused(
                 usr: usr, oldName: oldName, newName: newName,
@@ -153,8 +172,20 @@ extension RenamePlanner {
         return nil
     }
 
+    /// Why no plan can be made for a symbol by what it is: a name that is not
+    /// written at its uses (`init`, `subscript`) or takes no identifier in its
+    /// place (an operator), or a parameter, of whose uses the index holds some.
+    private func unrenameableReason(usr: String, name: String) -> RefusalReason? {
+        if SourceLines.uncheckable.contains(name) || !SourceLines.isIdentifier(name) {
+            return .notAPlainIdentifier(name: name)
+        }
+        let kind = querier.occurrences(ofUSR: usr, roles: [.definition, .declaration]).first?.symbol.kind
+        return kind == .parameter ? .localSymbol(name: name) : nil
+    }
+
     /// Every symbol that is renamed with `usr`: what it overrides or
-    /// implements, the overrides and implementations of those, and so on until
+    /// implements, the overrides and implementations of those, a property's
+    /// coding key or a key's property, and so on until
     /// none is new. `outsideProject` is one of them the project does not
     /// declare, whose name cannot change.
     private func overrideFamily(of usr: String) -> (usrs: [String], outsideProject: SymbolResult?) {
@@ -167,6 +198,7 @@ extension RenamePlanner {
                 return (usrs, outside)
             }
             let related = overridden.map(\.usr) + querier.findOverrides(usr: usrs[next]).map(\.usr)
+                + querier.codingCounterparts(of: usrs[next])
             usrs += related.filter { visited.insert($0).inserted }
             next += 1
         }
@@ -177,21 +209,27 @@ extension RenamePlanner {
     /// assigns separate USRs to overriding declarations, so each one's
     /// occurrences are visited independently.
     private func collectRanges(usrs: [String], oldName: String) -> [RenameRange] {
-        // Same role set as findRefs so the two tools stay consistent.
-        var occurrences: [SymbolOccurrence] = []
-        for targetUSR in usrs {
-            occurrences.append(contentsOf: querier.occurrences(
-                ofUSR: targetUSR,
-                roles: [.definition, .declaration, .reference, .call, .read, .write, .overrideOf]
-            ))
-        }
+        let stored = Set(usrs.filter(querier.nameIsStored(usr:)))
+
+        // Same role set as findRefs so the two tools stay consistent. A
+        // macro's `$name` and `_name` keep their first character.
+        let roles: SymbolRole = [.definition, .declaration, .reference, .call, .read, .write, .overrideOf]
+        let marked = usrs.flatMap(querier.macroCompanions(ofProperty:))
+        let occurrences = usrs.flatMap { querier.occurrences(ofUSR: $0, roles: roles) }.map { (occ: $0, mark: 0) }
+            + marked.flatMap { querier.occurrences(ofUSR: $0, roles: roles) }.map { (occ: $0, mark: 1) }
 
         // Dedupe by (path, line, column) — matches findRefs semantics.
         var seen = Set<String>()
         var ranges: [RenameRange] = []
-        for occ in occurrences {
+        for (occ, mark) in occurrences {
             guard !occ.location.isSystem else { continue }
-            let range = buildRange(occ: occ, oldName: oldName)
+            let (path, line, column) = (occ.location.path, occ.location.line, occ.location.utf8Column + mark)
+            let range = buildRange(occ: occ, mark: mark, oldName: oldName, isStored: stored.contains(occ.symbol.usr))
+            // A use written `Self` follows the type by itself.
+            if range.reasons.contains(.nameNotAtRange), !range.reasons.contains(.fileNewerThanUnit),
+               sources.holds(name: "Self", path: path, line: line, column: column) == true {
+                continue
+            }
             // A row the compiler generated (`Self(...)`, a macro call, a class
             // that inherits an implementation) where the name is not written:
             // there is nothing to rename, unless the file has changed since.
@@ -199,8 +237,7 @@ extension RenamePlanner {
                !range.reasons.contains(.fileNewerThanUnit) {
                 continue
             }
-            let key = "\(occ.location.path):\(occ.location.line):\(occ.location.utf8Column)"
-            guard seen.insert(key).inserted else { continue }
+            guard seen.insert("\(path):\(line):\(column)").inserted else { continue }
             ranges.append(range)
         }
 
@@ -208,43 +245,80 @@ extension RenamePlanner {
         return ranges
     }
 
-    private func buildRange(occ: SymbolOccurrence, oldName: String) -> RenameRange {
+    /// The labels of a struct's stored properties at the calls of its
+    /// memberwise initializer, read in the source (`SwiftText`): the index
+    /// does not always hold them. `allRead` is false when a call could not be
+    /// followed to its end.
+    private func memberwiseLabels(usrs: [String], name: String) -> (ranges: [RenameRange], allRead: Bool) {
+        var ranges: [RenameRange] = []
+        var allRead = true
+        for call in usrs.flatMap(querier.memberwiseCalls(ofProperty:)) {
+            let path = call.location.path
+            let stale = isStale(path)
+            guard let places = sources.labels(
+                name, path: path, line: call.location.line, column: call.location.utf8Column
+            ) else {
+                allRead = false
+                continue
+            }
+            ranges += places.map { place in
+                RenameRange(
+                    path: path, line: place.line, column: place.column,
+                    endColumn: place.column + sources.writtenLength(of: name, path: path, line: place.line, column: place.column),
+                    tier: stale ? .redStale : .greenIndexstore,
+                    reasons: stale ? [.memberwiseLabel, .fileNewerThanUnit] : [.memberwiseLabel],
+                    module: nil, source: .indexstore
+                )
+            }
+        }
+        return (ranges, allRead)
+    }
+
+    /// `ranges` and those of `others` at places it does not have, in order.
+    static func merged(_ ranges: [RenameRange], _ others: [RenameRange]) -> [RenameRange] {
+        var seen = Set(ranges.map(rangeKey))
+        return (ranges + others.filter { seen.insert(rangeKey($0)).inserted }).sorted(by: RenameRange.locationOrder)
+    }
+
+    /// `mark` is how many characters before the name stay: 1 in `$count`.
+    private func buildRange(occ: SymbolOccurrence, mark: Int, oldName: String, isStored: Bool) -> RenameRange {
         let path = occ.location.path
         let line = occ.location.line
-        let column = occ.location.utf8Column
+        let column = occ.location.utf8Column + mark
 
         // IndexStoreDB names methods as full selectors ("fetchUser(id:)");
         // the source identifier is just the base name. Strip the
         // argument-label suffix for range-end computation.
-        let baseName = Self.baseName(of: occ.symbol.name.isEmpty ? oldName : occ.symbol.name)
+        let baseName = Self.baseName(of: occ.symbol.name.isEmpty || mark > 0 ? oldName : occ.symbol.name)
 
-        // Range end: byte length of the identifier in UTF-8. Unverified
-        // for operators, subscripts, and labels (which aren't plain
-        // identifiers) — those get downgraded to yellow-disagreement.
-        let endColumn = column + baseName.utf8.count
-        let baseNameIsIdentifier = !baseName.isEmpty && baseName.allSatisfy { char in
-            char.isLetter || char.isNumber || char == "_"
-        }
+        // Range end: byte length of the identifier in UTF-8, its backticks
+        // included. Unverified for a name that isn't a plain identifier,
+        // which gets downgraded to yellow-disagreement.
+        let endColumn = column + sources.writtenLength(of: baseName, path: path, line: line, column: column)
+        let baseNameIsIdentifier = SourceLines.isIdentifier(baseName)
 
-        var reasons: [RenameReason] = []
+        var reasons = [kindOfUse(occ)]
         var tier: RenameTier = .greenIndexstore
-
-        // Role → reason mapping (first reason is the primary classification).
-        // .overrideOf is used by IndexStoreDB for BOTH subclass overrides
-        // and protocol-witness declarations — disambiguate via the
-        // overridden symbol's enclosing kind (see Queries.findConformances
-        // for the authoritative witness recognition pattern).
-        if occ.roles.contains(.overrideOf) {
-            reasons.append(isProtocolWitness(occ) ? .conformanceWitness : .override)
-        } else if occ.roles.contains(.extendedBy) {
-            reasons.append(.extensionMember)
-        } else {
-            reasons.append(.directReference)
-        }
 
         if !baseNameIsIdentifier {
             tier = .yellowDisagreement
             reasons.append(.rangeEndComputedUnverified)
+        }
+
+        // Swift imports `fetchWithID:` as `fetch(withID:)`, and `@objc(name)`
+        // renames for Objective-C: the new name is not simply put in place of
+        // the other language's.
+        if baseName != Self.baseName(of: oldName) {
+            tier = .yellowDisagreement
+            reasons.append(.objcBridge)
+        }
+
+        // The new name here also changes what is written as data, unless the
+        // case has a raw value of its own.
+        if isStored, occ.roles.contains(.definition), !(occ.symbol.kind == .enumConstant
+            && sources.isAssigned(path: path, line: line, column: endColumn)) {
+            tier = .yellowDisagreement
+            reasons.append(.nameIsStored)
         }
 
         // A file that changed after its unit, or a range whose line no
@@ -260,6 +334,10 @@ extension RenamePlanner {
         if isStale(path) {
             tier = .redStale
             reasons.append(.fileNewerThanUnit)
+        }
+        if Self.isGenerated(path) {
+            tier = .redStale
+            reasons.append(.generatedSource)
         }
         if holds == false {
             tier = .redStale
@@ -278,14 +356,23 @@ extension RenamePlanner {
         )
     }
 
-    /// Strip the Swift selector-style suffix ("fetchUser(id:)" → "fetchUser").
-    /// For non-method names (types, free functions without label, variables)
-    /// the input is returned unchanged.
-    static func baseName(of name: String) -> String {
-        if let paren = name.firstIndex(of: "(") {
-            return String(name[..<paren])
+    /// What the occurrence is: a range's first reason. IndexStoreDB uses
+    /// .overrideOf for BOTH subclass overrides and protocol-witness
+    /// declarations — told apart by the overridden symbol's enclosing kind (see
+    /// Queries.findConformances for the authoritative witness pattern).
+    private func kindOfUse(_ occ: SymbolOccurrence) -> RenameReason {
+        if occ.roles.contains(.overrideOf) {
+            return isProtocolWitness(occ) ? .conformanceWitness : .override
         }
-        return name
+        return occ.roles.contains(.extendedBy) ? .extensionMember : .directReference
+    }
+
+    /// The name as it is written, without a function's labels ("fetchUser(id:)"
+    /// → "fetchUser") or a selector's further parts ("save:completion:" →
+    /// "save"). Any other name is returned unchanged.
+    static func baseName(of name: String) -> String {
+        guard let end = name.firstIndex(where: { $0 == "(" || $0 == ":" }), end != name.startIndex else { return name }
+        return String(name[..<end])
     }
 
     /// True when an `.overrideOf` occurrence is a protocol-conformance
@@ -330,10 +417,11 @@ extension RenamePlanner {
         // consumers know the green-indexstore tiers aren't verified.
         guard lspConsulted else { return unreconciledPlan(plan) }
 
-        let lspKeys = Set(lspLocations.map(lspKey))
+        let sources = SourceLines()
+        let lspKeys = Set(lspLocations.map { lspKey($0, sources) })
         let indexstoreKeys = Set(plan.ranges.map(rangeKey))
         let combined = (upgradedRanges(plan.ranges, lspKeys: lspKeys)
-            + lspOnlyRanges(lspLocations, indexstoreKeys: indexstoreKeys))
+            + lspOnlyRanges(lspLocations, name: baseName(of: plan.oldName), indexstoreKeys: indexstoreKeys, sources: sources))
             .sorted(by: RenameRange.locationOrder)
 
         var warnings = plan.warnings
@@ -361,13 +449,10 @@ extension RenamePlanner {
     }
 
     // LSP: 0-indexed line + utf16 character. IndexStoreDB: 1-indexed line
-    // + utf8 column. The +1 alignment is exact only for ASCII lines; with
-    // non-ASCII content the utf16 and utf8 columns diverge, the key
-    // misses, and the range stays at its original tier rather than
-    // upgrading to green-verified — conservative by design. Output
-    // column-encoding contract: see `RenameRange`.
-    private static func lspKey(_ loc: LSPRefLocation) -> String {
-        "\(realpath(loc.path)):\(loc.line + 1):\(loc.character + 1)"
+    // + utf8 column, which a plan's ranges use throughout.
+    private static func lspKey(_ loc: LSPRefLocation, _ sources: SourceLines) -> String {
+        let column = sources.utf8Column(path: loc.path, line: loc.line + 1, utf16Offset: loc.character)
+        return "\(realpath(loc.path)):\(loc.line + 1):\(column)"
     }
 
     private static func rangeKey(_ range: RenameRange) -> String {
@@ -379,9 +464,9 @@ extension RenamePlanner {
         _ ranges: [RenameRange], lspKeys: Set<String>
     ) -> [RenameRange] {
         ranges.map { range in
-            // LSP agrees on where a use starts, not on what is written there:
-            // for `init` it reports the type's name.
-            if range.tier == .redStale || range.reasons.contains(.nameNotChecked) {
+            // LSP agrees on where a use is; what made a range yellow or red
+            // (its text, a stored name) is not its to clear.
+            if range.tier != .greenIndexstore, range.tier != .greenVerified {
                 return range
             }
             if lspKeys.contains(rangeKey(range)) {
@@ -400,24 +485,32 @@ extension RenamePlanner {
     }
 
     /// LSP-only ranges (occurrences LSP found that indexstore didn't).
-    /// These commonly surface macro-generated call sites.
+    /// These commonly surface macro-generated call sites. One where the name
+    /// is not written (`Self`, the end of a macro's expansion) is left out.
     private static func lspOnlyRanges(
-        _ lspLocations: [LSPRefLocation], indexstoreKeys: Set<String>
+        _ lspLocations: [LSPRefLocation], name: String, indexstoreKeys: Set<String>, sources: SourceLines
     ) -> [RenameRange] {
         lspLocations
-            .filter { !indexstoreKeys.contains(lspKey($0)) }
-            .map { loc in
-                RenameRange(
+            .filter { !indexstoreKeys.contains(lspKey($0, sources)) }
+            .compactMap { loc in
+                let column = sources.utf8Column(path: loc.path, line: loc.line + 1, utf16Offset: loc.character)
+                guard sources.holds(name: name, path: loc.path, line: loc.line + 1, column: column) != false else { return nil }
+                return RenameRange(
                     path: loc.path,
                     line: loc.line + 1,
-                    column: loc.character + 1,
-                    endColumn: loc.character + 1 + (loc.endCharacter - loc.character),
+                    column: column,
+                    endColumn: column + sources.writtenLength(of: name, path: loc.path, line: loc.line + 1, column: column),
                     tier: .yellowLspOnly,
                     reasons: [.sourcekitLspOnly, .macroAdjacent],
                     module: nil,
                     source: .sourcekitLsp
                 )
             }
+    }
+
+    /// A file the build writes, and writes again: an edit there does not last.
+    static func isGenerated(_ path: String) -> Bool {
+        path.contains("/DerivedSources/")
     }
 
     private func isSDKPath(_ path: String) -> Bool {
@@ -575,55 +668,9 @@ struct IndexFreshness: Codable {
     let staleFiles: Int
 }
 
-/// Source lines read once per plan, to check that the old name stands at a
-/// range. Compared as UTF-8 bytes, which is what an index column counts.
-final class SourceLines {
-    private var files: [String: [ArraySlice<UInt8>]?] = [:]
-
-    /// Names the check does not judge: they appear in source under another
-    /// spelling (a type name for `init`, brackets for `subscript`, a call
-    /// for `callAsFunction`) or not at all.
-    static let uncheckable: Set<String> = ["init", "deinit", "subscript", "callAsFunction"]
-
-    private static func continuesIdentifier(_ byte: UInt8) -> Bool {
-        byte >= 0x80 || byte == UInt8(ascii: "_") || Character(UnicodeScalar(byte)).isLetter
-            || Character(UnicodeScalar(byte)).isNumber
-    }
-
-    /// Whether `name` stands at `line`:`column` (1-based, UTF-8 bytes),
-    /// optionally inside backticks; nil when that cannot be judged.
-    func holds(name: String, path: String, line: Int, column: Int) -> Bool? {
-        guard !name.isEmpty, !Self.uncheckable.contains(name),
-              name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" })
-        else { return nil }
-        if files[path] == nil {
-            files[path] = (try? Data(contentsOf: URL(fileURLWithPath: path)))
-                .map { Array($0).split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) }
-        }
-        guard let lines = files[path] ?? nil else { return nil }
-        guard line >= 1, line <= lines.count, column >= 1 else { return false }
-        let text = lines[line - 1]
-        var start = text.startIndex + column - 1
-        guard start <= text.endIndex else { return false }
-        if start < text.endIndex, text[start] == UInt8(ascii: "`") {
-            start += 1
-        }
-        let rest = text[start...]
-        guard rest.starts(with: Array(name.utf8)) else { return false }
-        // The name ends there: `ThingBase` does not hold `Thing`.
-        return !(rest.dropFirst(name.utf8.count).first.map(Self.continuesIdentifier) ?? false)
-    }
-}
-
-/// Column-encoding contract: for `source == .indexstore`, `column` and
-/// `endColumn` are 1-indexed UTF-8 byte columns (IndexStoreDB native).
-/// For `source == .sourcekitLsp` (only `.yellowLspOnly` ranges today),
-/// they are 1-indexed UTF-16 code units (LSP native, `character + 1`).
-/// The units coincide for pure-ASCII lines; a consumer applying
-/// byte-oriented edits on lines containing non-ASCII content must
-/// verify yellow ranges before applying — `.yellowLspOnly` already
-/// requires manual review, and `.reasons` carries `sourcekitLspOnly`
-/// so the LSP provenance is discoverable in the plan itself.
+/// `column` and `endColumn` are 1-indexed UTF-8 byte columns, whichever
+/// source the range is from; sourcekit-lsp's UTF-16 offsets are converted.
+/// The range covers a name's backticks, so the new name replaces it whole.
 struct RenameRange: Codable {
     let path: String
     let line: Int
@@ -710,6 +757,9 @@ enum RenameWarning: String, Codable, Equatable {
     /// The old name appears in Swift files the index has no unit for; the
     /// plan cannot include uses there.
     case usesOutsideIndex = "uses_outside_index"
+    /// A call of the memberwise initializer could not be read to its end, so
+    /// the property's label there may be missing from the plan.
+    case callLabelsNotRead = "call_labels_not_read"
 }
 
 enum RenameReason: String, Codable {
@@ -717,6 +767,10 @@ enum RenameReason: String, Codable {
     case override
     case conformanceWitness = "conformance_witness"
     case extensionMember = "extension_member"
+    case memberwiseLabel = "memberwise_label"
+    case nameIsStored = "name_is_stored"
+    case notInIndex = "not_in_index"
+    case generatedSource = "generated_source"
     case objcBridge = "objc_bridge"
     case macroAdjacent = "macro_adjacent"
     case sourcekitLspOnly = "sourcekit_lsp_only"
@@ -734,6 +788,7 @@ enum OccurrenceSource: String, Codable {
     case indexstore
     case sourcekitLsp = "sourcekit-lsp"
     case sourcekitLspTimeout = "sourcekit-lsp-timeout"
+    case text
 }
 
 struct PlanSummary: Codable {
@@ -774,64 +829,6 @@ struct PlanSummary: Codable {
         case yellowDisagreement = "yellow_disagreement"
         case yellowLspOnly = "yellow_lsp_only"
         case redStale = "red_stale"
-    }
-}
-
-// MARK: - Refusal
-
-struct Refusal: Codable {
-    let reason: String
-    let message: String
-    let remediation: String
-}
-
-enum RefusalReason {
-    case disabledByEnv
-    case invalidIdentifier(details: String)
-    case synthesizedSymbolNotRenameable
-    case sdkSymbolRename(defPath: String)
-    case overridesSymbolOutsideProject(name: String, usr: String)
-    case usrNotFound(usr: String)
-
-    func refusal() -> Refusal {
-        switch self {
-        case .disabledByEnv:
-            return Refusal(
-                reason: "disabled_by_env",
-                message: "plan_rename is disabled via XCINDEX_DISABLE_PLAN_RENAME=1.",
-                remediation: "Unset the XCINDEX_DISABLE_PLAN_RENAME environment variable and retry."
-            )
-        case .invalidIdentifier(let details):
-            return Refusal(
-                reason: "invalid_identifier",
-                message: "The proposed newName is not a valid Swift identifier: \(details).",
-                remediation: "Choose a name starting with a letter or underscore, containing only letters, digits, and underscores. Avoid Swift keywords."
-            )
-        case .synthesizedSymbolNotRenameable:
-            return Refusal(
-                reason: "synthesized_symbol_not_renameable",
-                message: "The symbol is synthesized by the compiler (e.g. Codable-generated init, protocol default witness, property-wrapper accessor) and has no rewritable source range.",
-                remediation: "Rename the underlying declaration site instead. Run find_definition on the USR to inspect the resolved location."
-            )
-        case .sdkSymbolRename(let path):
-            return Refusal(
-                reason: "sdk_symbol_rename",
-                message: "The symbol's canonical declaration lives in an SDK at \(path). SDK symbols cannot be renamed from an application project.",
-                remediation: "If you meant to rename a local symbol of the same name, use find_symbol to disambiguate and pick the non-SDK USR."
-            )
-        case .overridesSymbolOutsideProject(let name, let usr):
-            return Refusal(
-                reason: "overrides_symbol_outside_project",
-                message: "The symbol, or one renamed with it, overrides or implements \(name) (\(usr)), which the project does not declare: it is the SDK's or a dependency's, and its name cannot change.",
-                remediation: "Keep the name. If the override or conformance is meant to go, list the sites with find_overrides and find_references, and edit them by hand."
-            )
-        case .usrNotFound(let usr):
-            return Refusal(
-                reason: "usr_not_found",
-                message: "The index has no definition occurrence for USR \(usr). The symbol may have been removed, or the project was not built with indexing enabled.",
-                remediation: "Rebuild the project in Xcode, verify the USR via find_symbol, or check the index store path with status."
-            )
-        }
     }
 }
 

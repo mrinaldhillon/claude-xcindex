@@ -103,7 +103,8 @@ private enum ToolDefinitions {
             "function of the project by its bare name whatever its labels (the SDK's by its full name); " +
             "the answer groups the rows by symbol, " +
             "saying how many there are. The answer also names files " +
-            "the index has no unit for that mention the name. For reading who uses a symbol, the answer " +
+            "the index has no unit for that mention the name, and, for one symbol, the places in the source " +
+            "where the index has none. For reading who uses a symbol, the answer " +
             "is enough; before a rename, a deletion or a signature change, also word-search the name.",
         inputSchema: Schema.object(
             properties: [
@@ -242,17 +243,19 @@ private enum ToolDefinitions {
     static let planRename = Tool(
         name: "plan_rename",
         description: "Build a semantic rename plan for a Swift/ObjC symbol. Returns every " +
-            "reference site, with those of its overrides at every level and of what it overrides or " +
-            "implements, grouped by confidence tier: " +
+            "reference site, with those of its overrides at every level, of what it overrides or " +
+            "implements, and of its coding key, memberwise labels and $name, grouped by confidence tier: " +
             "green where the old name was read at the range, yellow-disagreement where it could not be " +
-            "checked (an operator, init, deinit, subscript, callAsFunction) or sourcekit-lsp did not " +
-            "report the range, red-stale where the old name no longer stands at the range " +
+            "checked, was found in the source but not in the index, stands under the other language's name, is also stored data (a Codable key, a raw value, a saved " +
+            "model), or sourcekit-lsp did not report it, red-stale where the old name no longer stands at the range " +
             "or the file changed after the index last read it. " +
             "NEVER edits source files; checking ranges with sourcekit-lsp may let it index into " +
             "the project's .build/index-build. The returned JSON plan is an input for a " +
             "subsequent sequence of Edit calls. Refuses on invalid identifiers, " +
-            "SDK symbols and what overrides or implements one, synthesized members, or when " +
-            "XCINDEX_DISABLE_PLAN_RENAME=1.",
+            "SDK symbols and what overrides or implements one, synthesized members, parameters, operators, " +
+            "init and subscript, or when XCINDEX_DISABLE_PLAN_RENAME=1. Not in any plan: comments and strings, a " +
+            "selector in one too. Word-search the old name, " +
+            "and build.",
         inputSchema: Schema.object(
             properties: [
                 "usr": Schema.string(usrDescription),
@@ -340,7 +343,8 @@ enum Dispatcher {
         } else {
             lines = referenceLines(occurrences, limit: maxResults, name: name, symbols: resp.symbols ?? [])
             let notes = [
-                sdkNote(resp.sdkFunctionsLeftOut, name: name), staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)
+                sdkNote(resp.sdkFunctionsLeftOut, name: name), staleNote(resp), unindexedNote(resp, name: name),
+                uncoveredNote(resp), otherPlatformNote(resp)
             ]
             for note in notes.compactMap({ $0 }) {
                 lines.append("\n⚠️  \(note)")
@@ -594,6 +598,16 @@ extension Dispatcher {
         return "\(count) \(subject) left out. Ask for \(count == 1 ? "it" : "one") with its labels, " +
             "such as '\(leftOut.example)'."
     }
+
+    /// The places where the source has the name and the index no symbol of it:
+    /// uses the compiler left out, or another symbol's.
+    static func unindexedNote(_ resp: Response, name: String) -> String? {
+        guard let places = resp.unindexedUses, !places.isEmpty else { return nil }
+        let shown = places.prefix(20).joined(separator: ", ") + (places.count > 20 ? ", …" : "")
+        return "The source has '\(RenamePlanner.baseName(of: name))' where the index has no symbol at " +
+            "\(places.count) more place\(places.count == 1 ? "" : "s"): \(shown). Read them: the compiler leaves some " +
+            "uses out (a typed error in a function type) and code under an #if it did not compile."
+    }
 }
 
 // MARK: - Dispatch (file-level + status tools)
@@ -836,13 +850,9 @@ extension Dispatcher {
             lines.append("")
             lines.append("⚠️  Plan truncated to \(plan.ranges.count) of \(fullPlan.ranges.count) ranges. Re-invoke with a larger `maxRanges` to see the rest.")
         }
-        if let note = unreconciledNote(plan) {
-            lines.append("")
-            lines.append(note)
-        }
-        for note in [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].compactMap({ $0 }) {
-            lines.append("")
-            lines.append("⚠️  \(note)")
+        let notes = [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].map { $0.map { "⚠️  \($0)" } }
+        for note in ([storedNameNote(fullPlan), unreconciledNote(plan)] + notes).compactMap({ $0 }) {
+            lines += ["", note]
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
     }
@@ -877,6 +887,15 @@ extension Dispatcher {
             )
         }
         return parts.joined(separator: " ")
+    }
+
+    /// The note for a plan that renames what is also data, or nil.
+    private static func storedNameNote(_ plan: RenamePlan) -> String? {
+        guard plan.ranges.contains(where: { $0.reasons.contains(.nameIsStored) }) else { return nil }
+        return "⚠️  The name is also stored data where a range says name_is_stored: a Codable key, a raw value, "
+            + "or a saved model's name. Renamed alone, the code builds, new data is written under the new name and older "
+            + "data no longer reads. Keep the old name for the data: a raw value on the case (`= \"old\"`), "
+            + "`CodingKeys` for the type, or for SwiftData `@Attribute(originalName:)` or a migration."
     }
 
     /// The note for a plan sourcekit-lsp did not check, or nil.

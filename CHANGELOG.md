@@ -23,14 +23,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   it is written, not the class that inherits it, and also lists what the symbol
   itself overrides or implements.
 - `plan_rename` covers the whole family, whichever member it starts from: every
-  override and implementation, and what they override or implement. It refuses
-  when one of them is the SDK's or a dependency's
-  (`overrides_symbol_outside_project`).
-- A green range of `plan_rename` always had the old name read at it. Rows the
-  compiler generated came back green over `Self(...)`, a class header or a
-  macro call; they are left out. `init`, `subscript`, an operator and the like
-  are yellow (`name_not_checked`), even when sourcekit-lsp agrees. A longer name
-  that begins with the old one (`ThingBase` for `Thing`) is no longer a match.
+  override and implementation, what they override or implement, and a
+  property's coding key. It refuses when one of them is the SDK's or a
+  dependency's (`overrides_symbol_outside_project`).
+- `plan_rename` finds a stored property's labels at the calls of its struct's
+  memberwise initializer, which the index often leaves out, and the `$name` and
+  `_name` that a macro such as `@State` makes of it.
+- `plan_rename` marks the declaration of a name that is also stored data (a
+  Codable key, a raw value, a SwiftData model or property) `name_is_stored`, and
+  says how to keep older data readable.
+- `plan_rename` reads the project's Swift sources for uses the index leaves out
+  (a typed error in a function type, code under an `#if` that was not compiled,
+  a file in no target) and adds them, yellow, as `not_in_index`. A use in a file
+  the build generates is red (`generated_source`).
+- `find_references` of one symbol names the places where the source has the name
+  and the index no symbol of it.
+- A green range of `plan_rename` always had the old name read at it, and covers
+  its backticks. Rows the compiler generated came back green over `Self(...)`, a
+  class header or a macro call; they are left out, and so is a use written
+  `Self`. A longer name that begins with the old one (`ThingBase` for `Thing`)
+  is no longer a match.
+- `plan_rename` refuses what it cannot plan: a parameter (`local_symbol`), an
+  operator, `init` or `subscript` (`not_a_plain_identifier`), and what the build
+  generates (`generated_source`).
+- sourcekit-lsp's locations are matched on lines with non-ASCII text, given in
+  byte columns like the rest, and left out where the name is not written.
+- A selector (`loadItem:`) is checked and ranged by its first part. A site with
+  the name Swift or Objective-C gives the symbol instead is yellow
+  (`objc_bridge`).
+- An edited header is named stale: it is judged by the units that include it.
+- A submodule's Swift files count as the project's, in `status` and in the note
+  that uses may be missing.
 
 From the feedback on mrinaldhillon/ios-kit#53 and ios-kit 0.64.2, whose
 language server now indexes local packages for the iPhone beside the older

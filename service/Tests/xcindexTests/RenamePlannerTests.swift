@@ -485,6 +485,15 @@ struct RenamePlannerTests {
         #expect(merged.ranges[0].tier == .greenIndexstore)
     }
 
+    @Test("reconcile: a range whose name was not read stays yellow even if LSP agrees")
+    func reconcileUncheckedStaysYellow() {
+        let unchecked = range(path: "/tmp/A.swift", line: 3, col: 5, tier: .yellowDisagreement, reasons: [.directReference, .nameNotChecked])
+        let merged = RenamePlanner.reconcile(Self.makePlan(ranges: [unchecked]), with: [
+            LSPRefLocation(path: "/tmp/A.swift", line: 2, character: 4, endLine: 2, endCharacter: 15)
+        ])
+        #expect(merged.ranges.map(\.tier) == [.yellowDisagreement])
+    }
+
     @Test("reconcile: red-stale ranges stay red-stale even if LSP agrees")
     func reconcileRedStaleStays() {
         let plan = Self.makePlan(ranges: [
@@ -556,6 +565,22 @@ private struct StubBackend: RenamePlannerQueryBackend {
 
     func findOverridden(usr _: String) -> [SymbolResult] {
         []
+    }
+
+    func memberwiseCalls(ofProperty _: String) -> [SymbolOccurrence] {
+        []
+    }
+
+    func macroCompanions(ofProperty _: String) -> [String] {
+        []
+    }
+
+    func codingCounterparts(of _: String) -> [String] {
+        []
+    }
+
+    func nameIsStored(usr _: String) -> Bool {
+        false
     }
 
     func occurrences(ofUSR _: String, roles _: SymbolRole) -> [SymbolOccurrence] {

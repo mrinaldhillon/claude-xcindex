@@ -174,19 +174,13 @@ struct OverrideFamilyTests {
         }
     }
 
-    @Test("a name that cannot be read in the source is never green, even when sourcekit-lsp agrees")
-    func initIsNeverGreen() async throws {
+    @Test("init is refused: its uses are written with the type's name")
+    func initIsRefused() async throws {
         let querier = try await Self.querier()
         let usr = try Self.usr(querier, "init(value:)", in: "Thing")
         let plan = RenamePlanner(querier: querier).plan(usr: usr, newName: "make")
-        let agreeing = plan.ranges.map {
-            LSPRefLocation(path: $0.path, line: $0.line - 1, character: $0.column - 1, endLine: $0.line - 1, endCharacter: $0.endColumn - 1)
-        }
-        try #require(!plan.ranges.isEmpty)
-        for range in plan.ranges + RenamePlanner.reconcile(plan, with: agreeing).ranges {
-            #expect(range.tier == .yellowDisagreement, "\(range)")
-            #expect(range.reasons.map(\.rawValue).contains("name_not_checked"))
-        }
+        #expect(plan.refusal?.reason == "not_a_plain_identifier")
+        #expect(plan.ranges.isEmpty)
     }
 
     @Test("a longer name that begins with the old one is not the old name")
