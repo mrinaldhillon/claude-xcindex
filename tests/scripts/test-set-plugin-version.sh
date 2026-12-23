@@ -14,6 +14,8 @@
 #   4. A malformed or missing version is rejected before anything is written.
 #      A bad value here is baked into the manifest and only surfaces later, at
 #      install time, far from its cause.
+#   5. The version the server reports (service/Sources/xcindex/Version.swift)
+#      moves with the manifest. It said 2.0.0 until 3.0.0 was out.
 #
 # Self-contained: each case builds a sandbox holding a copy of the script and a
 # fixture manifest, so no assertion touches the real repo manifest. The script
@@ -53,6 +55,8 @@ new_box() {
   ]
 }
 JSON
+    mkdir -p "${box}/service/Sources/xcindex"
+    printf '/// A comment.\nlet pluginVersion = "1.2.3"\n' >"${box}/service/Sources/xcindex/Version.swift"
     printf '%s' "$box"
 }
 
@@ -138,5 +142,22 @@ box=$(new_box)
     || fail "rejected an unchanged version"
 [[ "$(version_of "$box")" == "1.2.3" ]] || fail "manifest changed unexpectedly"
 ok "allows rewriting the same version"
+
+# ── 9. The server's own version moves with the manifest ──────────────────────
+box=$(new_box)
+"${box}/scripts/set-plugin-version.sh" 3.0.3 >/dev/null 2>&1 \
+    || fail "rejected a valid version"
+[[ "$(cat "${box}/service/Sources/xcindex/Version.swift")" == $'/// A comment.\nlet pluginVersion = "3.0.3"' ]] \
+    || fail "Version.swift does not hold the new version, or changed elsewhere"
+ok "writes the version the server reports"
+
+# ── 10. A Version.swift it cannot rewrite stops the release ──────────────────
+box=$(new_box)
+printf 'let somethingElse = 1\n' >"${box}/service/Sources/xcindex/Version.swift"
+"${box}/scripts/set-plugin-version.sh" 3.0.3 >/dev/null 2>&1
+[[ $? -eq 1 ]] || fail "a Version.swift without pluginVersion did not exit 1"
+[[ "$(version_of "$box")" == "1.2.3" ]] \
+    || fail "manifest was rewritten although Version.swift could not be"
+ok "fails before writing when Version.swift has no version line"
 
 printf '\n%d/%d passed\n' "$PASS" "$PASS"

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Write a release version into .claude-plugin/plugin.json.
+# Write a release version into .claude-plugin/plugin.json, and into
+# service/Sources/xcindex/Version.swift, which the server reports.
 #
 # Claude Code caches an installed plugin under a directory named for the
 # `version` field of .claude-plugin/plugin.json, and `claude plugin update`
@@ -36,6 +37,11 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 manifest="${REPO_ROOT}/.claude-plugin/plugin.json"
 [[ -f "$manifest" ]] || {
     echo "error: ${manifest} not found" >&2
+    exit 1
+}
+source_file="${REPO_ROOT}/service/Sources/xcindex/Version.swift"
+[[ "$(grep -c '^let pluginVersion = ".*"$' "$source_file" 2>/dev/null)" == 1 ]] || {
+    echo "error: ${source_file} has no single 'let pluginVersion = \"...\"' line" >&2
     exit 1
 }
 
@@ -88,4 +94,7 @@ json.version = next;
 fs.writeFileSync(manifest, JSON.stringify(json, null, 2) + "\n");
 ' "$manifest" "$version"
 
-echo "plugin.json version -> ${version}"
+# The version was checked against semver above: nothing in it is special to sed.
+sed -i '' "s/^let pluginVersion = \".*\"\$/let pluginVersion = \"${version}\"/" "$source_file"
+
+echo "plugin.json and Version.swift -> ${version}"

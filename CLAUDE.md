@@ -156,6 +156,9 @@ the session state file stays keyed on the raw CWD.
 ## Plugin packaging
 
 - `.claude-plugin/plugin.json` — plugin manifest (name, version, description).
+  A release writes its version there and into
+  `service/Sources/xcindex/Version.swift`, which the server reports
+  (`scripts/set-plugin-version.sh`); `ServerProcessTests` holds them equal.
 - `.mcp.json` — MCP server registration; uses `${CLAUDE_PLUGIN_ROOT}` so paths
   resolve wherever Claude Code installs the plugin.
 - `hooks/hooks.json` — declares the `SessionStart` and `PreToolUse` (Grep) hooks.

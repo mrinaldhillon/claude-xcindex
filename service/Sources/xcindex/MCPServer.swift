@@ -5,12 +5,11 @@ import MCP
 
 enum XcindexServer {
     static let name = "xcindex"
-    static let version = "2.0.0"
 
     static func makeServer() -> Server {
         Server(
             name: name,
-            version: version,
+            version: pluginVersion,
             capabilities: .init(tools: .init(listChanged: false))
         )
     }
