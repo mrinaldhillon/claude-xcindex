@@ -851,7 +851,7 @@ extension Dispatcher {
             lines.append("⚠️  Plan truncated to \(plan.ranges.count) of \(fullPlan.ranges.count) ranges. Re-invoke with a larger `maxRanges` to see the rest.")
         }
         let notes = [staleNote(resp), uncoveredNote(resp), otherPlatformNote(resp)].map { $0.map { "⚠️  \($0)" } }
-        for note in ([storedNameNote(fullPlan), unreconciledNote(plan)] + notes).compactMap({ $0 }) {
+        for note in ([storedNameNote(fullPlan), nameInUseNote(plan), unreconciledNote(plan)] + notes).compactMap({ $0 }) {
             lines += ["", note]
         }
         return .init(content: [text(lines.joined(separator: "\n"))])
@@ -896,6 +896,13 @@ extension Dispatcher {
             + "or a saved model's name. Renamed alone, the code builds, new data is written under the new name and older "
             + "data no longer reads. Keep the old name for the data: a raw value on the case (`= \"old\"`), "
             + "`CodingKeys` for the type, or for SwiftData `@Attribute(originalName:)` or a migration."
+    }
+
+    /// The note for a new name that a file of the plan already uses, or nil.
+    private static func nameInUseNote(_ plan: RenamePlan) -> String? {
+        guard plan.warnings.contains(.newNameInUse) else { return nil }
+        return "⚠️  '\(plan.newName)' already stands in a file this plan edits. If it is another symbol, a local variable or a "
+            + "parameter there, the renamed name can be taken for it, and the code may still build: check those files first."
     }
 
     /// The note for a plan sourcekit-lsp did not check, or nil.

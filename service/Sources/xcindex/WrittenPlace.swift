@@ -17,10 +17,24 @@ extension IndexQuerier {
         guard written == column else { return written }
         // The compiler's own rows stand where nothing is written.
         guard !occurrence.roles.contains(.implicit) else { return column }
-        let isOfAnother = occurrences(inFile: path).contains {
-            $0.location.line == line && $0.location.utf8Column == column && !$0.roles.contains(.implicit)
-                && sources.holds(name: RenamePlanner.baseName(of: $0.symbol.name), path: path, line: line, column: column) == true
+        // `Self` is the type itself: no other symbol is written there.
+        guard sources.holds(name: "Self", path: path, line: line, column: column) != true else { return column }
+        let isOfAnother = names(inFile: path, sources: sources)["\(line):\(column)"]?.contains {
+            sources.holds(name: $0, path: path, line: line, column: column) == true
         }
-        return isOfAnother ? nil : column
+        return isOfAnother == true ? nil : column
+    }
+
+    /// The names, labels aside, that the index has at each `line:column` of the
+    /// file, without the compiler's own rows.
+    private func names(inFile path: String, sources: SourceLines) -> [String: Set<String>] {
+        sources.names(path: path) { path in
+            var names: [String: Set<String>] = [:]
+            for occurrence in occurrences(inFile: path) where !occurrence.roles.contains(.implicit) {
+                names["\(occurrence.location.line):\(occurrence.location.utf8Column)", default: []]
+                    .insert(RenamePlanner.baseName(of: occurrence.symbol.name))
+            }
+            return names
+        }
     }
 }

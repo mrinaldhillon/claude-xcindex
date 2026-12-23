@@ -10,7 +10,7 @@ import Testing
 @Suite("plan_rename and stored names")
 struct StoredNamesTests {
     private static let source = """
-    import SwiftData
+    import SwiftData; import CoreData
     struct Plain: Codable { var first: Int; var label: String { "x" }; var seen = 0 { didSet {} } }
     struct Keyed: Codable { var word: Int; var other: Int; var skipped = 0
         private enum CodingKeys: String, CodingKey { case word
@@ -37,6 +37,15 @@ struct StoredNamesTests {
         case noted /* why */ = "n"
     }
     enum Own { protocol Codable {}; struct Fake: Own.Codable { var fake: Int } }
+    enum Ring: Codable { case ring(radius: Int); enum RingCodingKeys: String, CodingKey { case radius = "rad" } }
+    final class Note: NSManagedObject { @NSManaged var body: String }
+    protocol Limited where Self: Codable {}
+    struct Bounded: Limited { var bounded: Int }
+    enum Piece: Substring { case piece }
+    enum Step: Int, Codable { case step }
+    enum Figure: Codable { case square(Int), disc; enum CodingKeys: String, CodingKey { case square = "s", disc } }
+    struct Aliased: Codable { var aliased: Int; typealias CodingKeys = Keys; enum Keys: String, CodingKey { case aliased } }
+    struct Nested { enum InnerCodingKeys: String, CodingKey { case inner = "i" } }
 
     """
 
@@ -76,7 +85,8 @@ struct StoredNamesTests {
     @Test("a name that is stored is marked at its declaration", arguments: [
         ("first", "instanceProperty", 2), ("seen", "instanceProperty", 2), ("slow", "enumCase", 6),
         ("late", "instanceProperty", 7), ("round", "enumCase", 11), ("title", "instanceProperty", 12), ("Saved", "class", 12),
-        ("kept", "instanceProperty", 18), ("deep", "instanceProperty", 19), ("wired", "instanceProperty", 21)
+        ("kept", "instanceProperty", 18), ("deep", "instanceProperty", 19), ("wired", "instanceProperty", 21),
+        ("body", "instanceProperty", 29), ("Note", "class", 29), ("bounded", "instanceProperty", 31), ("piece", "enumCase", 32)
     ])
     func stored(name: String, kind: String, line: Int) async throws {
         #expect(try await Self.storedLines(Self.plan(name, kind: kind)) == [line])
@@ -85,7 +95,8 @@ struct StoredNamesTests {
     @Test("a name that is not stored is not marked", arguments: [
         ("label", "instanceProperty"), ("skipped", "instanceProperty"), ("fast", "enumCase"),
         ("loose", "instanceProperty"), ("one", "enumCase"), ("Plain", "struct"),
-        ("spread", "enumCase"), ("noted", "enumCase"), ("fake", "instanceProperty")
+        ("spread", "enumCase"), ("noted", "enumCase"), ("fake", "instanceProperty"),
+        ("step", "enumCase"), ("InnerCodingKeys", "enum"), ("inner", "enumCase")
     ])
     func notStored(name: String, kind: String) async throws {
         #expect(try await Self.storedLines(Self.plan(name, kind: kind)).isEmpty)
@@ -106,6 +117,32 @@ struct StoredNamesTests {
         let far = try await Self.plan("far", kind: kind)
         #expect(far.ranges.map(\.line) == [14, 15])
         #expect(Self.storedLines(far) == [15])
+    }
+
+    @Test("the coding keys of a case's values are named by the compiler's rule, and refused", arguments: [
+        ("RingCodingKeys", "enum"), ("radius", "enumCase")
+    ])
+    func codingKeysOfCase(name: String, kind: String) async throws {
+        #expect(try await Self.plan(name, kind: kind).refusal?.reason == "name_known_to_compiler")
+    }
+
+    @Test("an enum's case and its coding key are renamed together, from either", arguments: [("square", 0), ("disc", 1)])
+    func codingKeyOfEnum(name: String, stored: Int) async throws {
+        let querier = try await IndexQuerier.open(storePath: Self.fixture.get().storePath)
+        let usrs = querier.findSymbol(symbolName: name).map(\.usr)
+        try #require(usrs.count == 2)
+        for usr in usrs {
+            let plan = RenamePlanner(querier: querier).plan(usr: usr, newName: "renamed")
+            #expect(plan.ranges.count == 2)
+            #expect(Self.storedLines(plan).count == stored)
+        }
+    }
+
+    @Test("coding keys given by a type alias are the type's", arguments: ["instanceProperty", "enumCase"])
+    func aliasedCodingKeys(kind: String) async throws {
+        let plan = try await Self.plan("aliased", kind: kind)
+        #expect(plan.ranges.count == 2)
+        #expect(Self.storedLines(plan).count == 1)
     }
 
     @Test("the plan's text says what a stored name needs")

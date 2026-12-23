@@ -67,7 +67,8 @@ The source tree:
 - `service/Sources/xcindex/RenamePlanner.swift` — `plan_rename`: the family of
   symbols renamed together, and a tier and reasons per range. Its helpers:
   `SourceLines.swift` (reads the source at a range) and `SwiftText.swift` (parses
-  it with swift-syntax, for a label or a word), `StoredNames.swift` (names that
+  it with swift-syntax, for a label or a word; `SwiftScopes.swift` tells a use
+  from a label or a local name), `StoredNames.swift` (names that
   are also data), `WrittenPlace.swift` (the column where an index row's name
   stands, shared with `find_references`),
   `UnindexedUses.swift` (uses the index leaves out), `RenameRefusal.swift`. The

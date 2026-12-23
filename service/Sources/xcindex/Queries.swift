@@ -328,7 +328,9 @@ final class IndexQuerier {
         return paths.filter { path in
             let name = (path as NSString).lastPathComponent
             return name.contains("Test") || name.contains("Spec") || marked.contains(path)
-                || (path.hasSuffix(".swift") && FileManager.default.contents(atPath: path).map { SwiftText(Array($0)).declaresTests } == true)
+                || (path.hasSuffix(".swift") && FileManager.default.contents(atPath: path).map { source in
+                    source.range(of: Data("Test".utf8)) != nil && SwiftText(Array(source)).declaresTests
+                } == true)
         }
     }
 

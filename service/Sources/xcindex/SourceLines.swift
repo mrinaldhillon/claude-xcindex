@@ -5,6 +5,7 @@ import Foundation
 final class SourceLines {
     private var files: [String: [ArraySlice<UInt8>]?] = [:]
     private var trees: [String: SwiftText] = [:]
+    private var indexed: [String: [String: Set<String>]] = [:]
 
     /// Names the check does not judge: they appear in source under another
     /// spelling (a type name for `init`, brackets for `subscript`, a call
@@ -33,10 +34,64 @@ final class SourceLines {
         return parsed(path)?.offsets(of: name, callAt: start)?.map { place(of: $0, in: lines) }
     }
 
+    struct Word {
+        let line: Int
+        let column: Int
+        let role: SwiftText.Role
+        /// The lines of the innermost `#if` branch it is in.
+        let branch: ClosedRange<Int>?
+        let isLocalValue: Bool
+        let isLocalType: Bool
+    }
+
     /// The places of the word `name` in the file's code (`SwiftText.words`).
-    func words(_ name: String, path: String) -> [(place: (line: Int, column: Int), word: SwiftText.Word)] {
+    func words(_ name: String, path: String) -> [Word] {
         guard text(path: path, line: 1) != nil, let lines = files[path] ?? nil else { return [] }
-        return (parsed(path)?.words(name) ?? []).map { (place(of: $0.offset, in: lines), $0) }
+        return (parsed(path)?.words(name) ?? []).map { word in
+            let (line, column) = place(of: word.offset, in: lines)
+            return Word(
+                line: line, column: column, role: word.role,
+                branch: word.branch.map { place(of: $0.lowerBound, in: lines).line ... place(of: $0.upperBound, in: lines).line },
+                isLocalValue: word.isLocalValue, isLocalType: word.isLocalType
+            )
+        }
+    }
+
+    /// `line:column` of `name` as a whole word anywhere in the file, comments
+    /// and strings included: a look without parsing.
+    func mentions(_ name: String, path: String) -> [String] {
+        guard text(path: path, line: 1) != nil, let lines = files[path] ?? nil else { return [] }
+        let needle = Array(name.utf8)
+        guard let first = needle.first else { return [] }
+        return lines.enumerated().flatMap { number, line in
+            line.indices.filter { index in
+                line[index] == first && line[index...].starts(with: needle)
+                    && (index == line.startIndex || !Self.continuesIdentifier(line[index - 1]))
+                    && (index + needle.count >= line.endIndex || !Self.continuesIdentifier(line[index + needle.count]))
+            }.map { "\(number + 1):\($0 - line.startIndex + 1)" }
+        }
+    }
+
+    func isAttributed(_ attribute: String, path: String, line: Int, column: Int) -> Bool {
+        offset(path: path, line: line, column: column).flatMap { parsed(path)?.hasAttribute(attribute, variableAt: $0) } ?? false
+    }
+
+    /// `line:column` of what the protocol at the place requires of `Self`.
+    func selfRequirements(path: String, line: Int, column: Int) -> Set<String> {
+        guard let start = offset(path: path, line: line, column: column), let lines = files[path] ?? nil else { return [] }
+        return Set((parsed(path)?.selfRequirements(ofProtocolAt: start) ?? []).map { place(of: $0, in: lines) }.map { "\($0.line):\($0.column)" })
+    }
+
+    private func offset(path: String, line: Int, column: Int) -> Int? {
+        text(path: path, line: line).map { $0.startIndex + column - 1 }
+    }
+
+    /// The names the index has at each `line:column` of the file, read once.
+    func names(path: String, _ read: (String) -> [String: Set<String>]) -> [String: Set<String>] {
+        if let known = indexed[path] { return known }
+        let names = read(path)
+        indexed[path] = names
+        return names
     }
 
     private func parsed(_ path: String) -> SwiftText? {
@@ -65,8 +120,7 @@ final class SourceLines {
 
     /// Whether the enum case at the place has a raw value of its own.
     func hasRawValue(path: String, line: Int, column: Int) -> Bool {
-        guard text(path: path, line: line) != nil, let lines = files[path] ?? nil else { return false }
-        return parsed(path)?.hasRawValue(caseAt: lines[line - 1].startIndex + column - 1) ?? false
+        offset(path: path, line: line, column: column).flatMap { parsed(path)?.hasRawValue(caseAt: $0) } ?? false
     }
 
     private func hasBacktick(path: String, line: Int, column: Int) -> Bool {

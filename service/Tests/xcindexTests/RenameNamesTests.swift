@@ -312,6 +312,10 @@ private struct DefinitionOnlyBackend: RenamePlannerQueryBackend {
         []
     }
 
+    func isCodingKeyOfCase(usr _: String) -> Bool {
+        false
+    }
+
     func writtenColumn(of occurrence: SymbolOccurrence, sources _: SourceLines) -> Int? {
         occurrence.location.utf8Column
     }

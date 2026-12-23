@@ -27,6 +27,18 @@ struct UnindexedUsesTests {
     func inside() { struct Failure { let two = 2 }; _ = Failure().two }
     struct Box<Failure: Error> { typealias Get = () throws(Failure) -> Int }
     typealias Again = () throws(Failure) -> Int
+    func helper() -> Int { 1 }
+    let level = 3
+    struct Runner { var speed = 1
+    #if NEVER
+    func split() -> Int { helper() + level + speed + Runner(speed: 3).speed }
+    func shadows(level: Int) -> Int { let helper = 2; return helper + level + other(level: 4) }
+    #else
+    func split() -> Int { helper() + level + speed }
+    #endif
+    func both() -> Int { split() }
+    }
+    struct Held<Failure> { typealias Get = () throws(Left.Failure) -> Int }
 
     """
 
@@ -41,6 +53,8 @@ struct UnindexedUsesTests {
             """,
             "Sources/Left/Left.swift": source,
             "Sources/Left/data.txt": "data\n",
+            "Sources/Left/Many.swift": "struct Many {\n    static let v0 = 0\n"
+                + (0 ..< 1000).map { "    func u\($0)() -> Int { Self.v0 }\n" }.joined() + "}\n",
             "Scripts/Loose.swift": "let loose: Failure? = nil\nlet member = 1, use = thing.member\n",
             // Does not parse to its end.
             "Scripts/Broken.swift": "func broken() {\n    let broken: Failure? = nil\n"
@@ -56,13 +70,13 @@ struct UnindexedUsesTests {
         return (root.path, built.storePath)
     }
 
-    private static func plan(_ name: String, where matches: (SymbolResult) -> Bool) async throws -> RenamePlan {
+    private static func plan(_ name: String, newName: String = "Renamed", where matches: (SymbolResult) -> Bool) async throws -> RenamePlan {
         let (root, store) = try fixture.get()
         let processor = await PlanRenameHardeningTests.processorWithoutLSP()
         let symbols = await processor.handle(Request(op: "findSymbol", projectPath: root, indexStorePath: store, symbolName: name))
         let usr = try #require(symbols.symbols?.first(where: matches)?.usr)
         let response = await processor.handle(
-            Request(op: "planRename", projectPath: root, indexStorePath: store, usr: usr, newName: "Renamed")
+            Request(op: "planRename", projectPath: root, indexStorePath: store, usr: usr, newName: newName)
         )
         return try #require(response.renamePlan)
     }
@@ -84,7 +98,8 @@ struct UnindexedUsesTests {
         #expect(indexed == ["Left.swift:2", "Left.swift:4"])
         // Not at 14 to 16: a generic parameter and a local type of that name.
         #expect(unindexed == [
-            "Broken.swift:2", "Left.swift:17", "Left.swift:3", "Left.swift:4", "Left.swift:6", "Loose.swift:1"
+            "Broken.swift:2", "Left.swift:17", "Left.swift:29", "Left.swift:3", "Left.swift:4", "Left.swift:6",
+            "Loose.swift:1"
         ])
         for range in plan.ranges {
             let lines = try String(contentsOfFile: range.path, encoding: .utf8).components(separatedBy: "\n")
@@ -100,6 +115,32 @@ struct UnindexedUsesTests {
         let (indexed, unindexed) = try await Self.places(Self.plan("member") { $0.kind == "instanceProperty" })
         #expect(indexed == ["Left.swift:8", "Left.swift:9"])
         #expect(unindexed == ["Left.swift:6", "Loose.swift:2"])
+    }
+
+    /// Built for another platform, that branch would not compile: a use there is
+    /// shown however it is written, a parameter, a local or a label apart.
+    @Test("in a branch that was not built, uses are shown without a dot too", arguments: [
+        ("helper()", "function", 1), ("level", "variable", 1), ("speed", "instanceProperty", 3), ("split()", "instanceMethod", 1)
+    ])
+    func unbuiltBranch(name: String, kind: String, count: Int) async throws {
+        let (_, unindexed) = try await Self.places(Self.plan(name) { $0.kind == kind })
+        #expect(unindexed == Array(repeating: "Left.swift:22", count: count))
+    }
+
+    @Test("a new name that already stands in a file of the plan is a warning")
+    func nameInUse() async throws {
+        #expect(try await Self.plan("speed", newName: "helper") { $0.kind == "instanceProperty" }.warnings.contains(.newNameInUse))
+        #expect(try await !Self.plan("speed") { $0.kind == "instanceProperty" }.warnings.contains(.newNameInUse))
+    }
+
+    /// Every such row once read all the file's rows again: 14 seconds here.
+    @Test("a type written Self a thousand times is answered at once", .timeLimit(.minutes(1)))
+    func manySelf() async throws {
+        _ = try Self.fixture.get() // built before the clock starts
+        let start = ContinuousClock.now
+        let plan = try await Self.plan("Many") { $0.kind == "struct" }
+        #expect(plan.ranges.count == 1)
+        #expect(ContinuousClock.now - start < .seconds(5))
     }
 
     @Test("a name the index accounts for everywhere gets nothing more")

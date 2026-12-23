@@ -329,7 +329,8 @@ with `{reason, message, remediation}`. Known reasons:
   contains non-identifier characters.
 - `synthesized_symbol_not_renameable` — the USR resolves to a
   compiler-synthesized member with no source range.
-- `sdk_symbol_rename` — the declaration lives in an SDK path.
+- `sdk_symbol_rename` — the declaration lives in an SDK, or in a
+  dependency's checkout.
 - `overrides_symbol_outside_project` — the symbol, or one renamed with it,
   overrides or implements a symbol the project does not declare (the SDK's or
   a dependency's), whose name cannot change.
@@ -339,7 +340,7 @@ with `{reason, message, remediation}`. Known reasons:
   `wrappedValue`, `buildBlock`, `callAsFunction` or `CodingKeys`. Without its
   `CodingKeys` a type still builds, and is encoded under other names.
 - `local_symbol` — a parameter: the index does not hold all its uses.
-- `generated_source` — declared in a file the build generates.
+- `generated_source` — declared in a file the build or a build plugin writes.
 - `usr_not_found` — the USR has no definition in this index.
   Rebuild or re-resolve with `find_symbol`.
 
@@ -373,8 +374,8 @@ was classified. Known codes:
   memberwise initializer, read in the source: the index does not always hold it.
 - `name_is_stored` — the declaration of a name that is also data: a property
   without `CodingKeys` of a type that is Codable, itself or through a protocol,
-  a `String` or Codable case without a raw value, a SwiftData model or its
-  property. Renamed alone, the code builds and
+  a Codable case or one of a text raw type without a raw value, a SwiftData or
+  Core Data class or its property. Renamed alone, the code builds and
   older data no longer reads; keep the old name as a raw value, a coding key or
   `@Attribute(originalName:)`.
 - `not_in_index` — found by reading the project's Swift sources, at a place
@@ -418,6 +419,9 @@ reconciliation. Common codes:
 - `uses_outside_index` — the old name also appears in Swift files the index
   has no unit for, or whose code for another platform it has not read since
   they changed (listed after the plan); uses there may not be in it.
+- `new_name_in_use` — the new name already stands in a file the plan edits. If
+  it is another symbol or a local name there, the renamed one can be taken for
+  it, and the code may still build.
 - `compile_commands_missing` — `.xcodeproj` workspace lacks
   `compile_commands.json` or `buildServer.json`.
 - `sourcekit_lsp_needs_compile_commands` — .xcodeproj + LSP returned empty.

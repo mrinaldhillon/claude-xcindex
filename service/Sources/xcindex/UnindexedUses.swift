@@ -7,14 +7,15 @@ import IndexStoreDB
 /// project's Swift sources for the name, without the places where the index has
 /// a symbol of that name.
 ///
-/// By text alone a member cannot be told from a local variable, a parameter or
-/// a label of that name, so for a member only a use after a dot counts, and
-/// only where the index has not read the code: elsewhere it holds every use of
-/// a member, and such a word is a tuple's label.
+/// In code the index has read it holds every use of a function, a variable or a
+/// member, and any other such word is a label or a local name. In a file of no
+/// target, and in an `#if` branch the index has no symbol in, each word that can
+/// be a use counts, told from labels, parameters and local names by the syntax.
 enum UnindexedUses {
     private static let types: Set<IndexSymbolKind> = [.class, .struct, .enum, .protocol, .typealias]
-    private static let members: Set<IndexSymbolKind> = [
-        .instanceProperty, .staticProperty, .classProperty, .instanceMethod, .staticMethod, .classMethod, .enumConstant
+    private static let values: Set<IndexSymbolKind> = [
+        .instanceProperty, .staticProperty, .classProperty, .instanceMethod, .staticMethod, .classMethod, .enumConstant,
+        .function, .variable
     ]
 
     struct Place: Equatable {
@@ -26,21 +27,37 @@ enum UnindexedUses {
 
     /// Such uses of the symbol `usr`, named `fullName`, under `root`.
     static func places(of usr: String, named fullName: String, querier: IndexQuerier, root: String) -> [Place] {
-        guard let kind = querier.definition(of: usr)?.symbol.kind else { return [] }
-        let isType = types.contains(kind)
-        guard isType || members.contains(kind) else { return [] }
+        guard let symbol = querier.definition(of: usr) else { return [] }
+        let isType = types.contains(symbol.symbol.kind)
+        guard isType || values.contains(symbol.symbol.kind) else { return [] }
+        let owner = querier.parent(of: symbol)?.name
         let name = RenamePlanner.baseName(of: fullName)
         let sources = SourceLines()
         return Coverage.files(Coverage.swiftSources(under: root), mentioning: name).flatMap { path -> [Place] in
-            let words = sources.words(name, path: path).filter { _, word in
-                isType ? !word.isLocalName : (word.isMember && (word.isConditional || querier.fileState(path) == .noUnit))
-            }.map(\.place)
-            guard !words.isEmpty else { return [] }
-            let known = querier.places(of: name, in: path)
-            return words.filter { !known.contains("\($0.line):\($0.column)") }.map { word in
+            let known = querier.places(of: name, in: path, sources: sources)
+            // Most files hold the name only where the index has it.
+            guard sources.mentions(name, path: path).contains(where: { !known.contains($0) }) else { return [] }
+            let isUnread = querier.fileState(path) == .noUnit
+            let readLines = isType || isUnread ? [] : Set(querier.occurrences(inFile: path).map(\.location.line))
+            return sources.words(name, path: path).filter { word in
+                guard !known.contains("\(word.line):\(word.column)") else { return false }
+                if isType { return !word.isLocalType }
+                let isInUnreadBranch = word.branch.map { branch in !readLines.contains { branch.contains($0) } } ?? false
+                return (isUnread || isInUnreadBranch) && canBeUse(word, owner: owner)
+            }.map { word in
                 let length = sources.writtenLength(of: name, path: path, line: word.line, column: word.column)
                 return Place(path: path, line: word.line, column: word.column, endColumn: word.column + length)
             }
+        }
+    }
+
+    private static func canBeUse(_ word: SourceLines.Word, owner: String?) -> Bool {
+        switch word.role {
+        case .member, .initializerLabel: true
+        case .bare: !word.isLocalValue
+        // The same declaration, for another platform.
+        case .declaration(let type): type == owner
+        case .other: false
         }
     }
 
@@ -65,10 +82,12 @@ extension IndexQuerier {
             .flatMap { path in stores.flatMap { $0.db.symbolOccurrences(inFilePath: path) } }
     }
 
-    /// `line:column` of every occurrence in the file of a symbol named `name`,
-    /// labels aside.
-    func places(of name: String, in path: String) -> Set<String> {
-        Set(occurrences(inFile: path).filter { RenamePlanner.baseName(of: $0.symbol.name) == name }
-            .map { "\($0.location.line):\($0.location.utf8Column)" })
+    /// `line:column` of the name at every occurrence in the file of a symbol
+    /// named `name`, labels aside.
+    func places(of name: String, in path: String, sources: SourceLines) -> Set<String> {
+        Set(occurrences(inFile: path).filter { RenamePlanner.baseName(of: $0.symbol.name) == name }.map { occurrence in
+            let (line, column) = (occurrence.location.line, occurrence.location.utf8Column)
+            return "\(line):\(sources.column(of: name, path: path, line: line, column: column))"
+        })
     }
 }

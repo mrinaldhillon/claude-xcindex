@@ -182,7 +182,8 @@ struct RenamePatternsTests {
                 "CBridge.h BridgeShadeLight at Bridged.swift:17", "CBridge.h BridgeShadeDark at Bridged.swift:16"
             ],
             "yellow-disagreement not_in_index": [
-                "Properties.swift Store at Properties.swift:64",
+                "Functions.swift over() at Properties.swift:64", "Functions.swift over(_:) at Properties.swift:64",
+                "Functions.swift over(value:) at Properties.swift:64", "Properties.swift Store at Properties.swift:64",
                 "Properties.swift amount at Properties.swift:64", "Types.swift Outer at Properties.swift:65",
                 "Types.swift Inner at Properties.swift:65", "Types.swift Failure at Types.swift:38",
                 "Types.swift Failure at Types.swift:41", "Types.swift Failure at Types.swift:43",

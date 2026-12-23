@@ -60,7 +60,7 @@ enum RefusalReason {
         case .synthesizedSymbolNotRenameable:
             "The symbol is synthesized by the compiler (e.g. Codable-generated init, protocol default witness, property-wrapper accessor) and has no rewritable source range."
         case .sdkSymbolRename(let path):
-            "The symbol's canonical declaration lives in an SDK at \(path). SDK symbols cannot be renamed from an application project."
+            "The symbol is declared outside the project, in an SDK or a dependency, at \(path). Its name cannot be changed from here."
         case .overridesSymbolOutsideProject(let name, let usr):
             "The symbol, or one renamed with it, overrides or implements \(name) (\(usr)), which the project does not declare: it is the SDK's or a dependency's, and its name cannot change."
         case .notAPlainIdentifier(let name):

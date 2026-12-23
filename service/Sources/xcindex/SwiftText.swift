@@ -1,3 +1,4 @@
+import Foundation
 import SwiftParser
 import SwiftSyntax
 
@@ -7,19 +8,33 @@ import SwiftSyntax
 struct SwiftText {
     struct Word {
         let offset: Int
-        /// Written as a member: `x.name`, `.name`, `\.name`, `x.Module::name`.
-        let isMember: Bool
-        /// Inside an `#if`, whose code may not be compiled.
-        let isConditional: Bool
-        /// Names a generic parameter, or a type declared inside a function,
-        /// that is in scope there.
-        let isLocalName: Bool
+        let role: Role
+        /// From the first byte to the last of the innermost `#if` branch the
+        /// word is in.
+        let branch: Range<Int>?
+        /// Alone, and a parameter or a local variable there; or, of a type's
+        /// name, a generic parameter or a type declared in a function.
+        let isLocalValue: Bool
+        let isLocalType: Bool
     }
 
     private let tree: SourceFileSyntax
 
+    /// The parser calls itself as deep as the source goes, and stops at a depth
+    /// that a concurrency thread's half megabyte of stack does not hold: so it
+    /// gets a thread with a larger one.
     init(_ text: [UInt8]) {
-        tree = text.withUnsafeBufferPointer { Parser.parse(source: $0) }
+        nonisolated(unsafe) var parsed: SourceFileSyntax?
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            parsed = text.withUnsafeBufferPointer { Parser.parse(source: $0) }
+            done.signal()
+        }
+        thread.stackSize = 64 << 20
+        thread.qualityOfService = .userInitiated
+        thread.start()
+        done.wait()
+        tree = parsed ?? SourceFileSyntax(statements: [], endOfFileToken: .endOfFileToken())
     }
 
     /// The places of `name` in code: not in a comment, a string or a regular
@@ -31,11 +46,32 @@ struct SwiftText {
         }.map { token in
             Word(
                 offset: token.positionAfterSkippingLeadingTrivia.utf8Offset,
-                isMember: Self.isMember(token),
-                isConditional: Self.isConditional(token),
-                isLocalName: Self.isLocalName(name, at: token)
+                role: Self.role(of: token),
+                branch: Self.branch(of: token),
+                isLocalValue: Self.isLocalValue(name, at: token),
+                isLocalType: Self.isLocalType(name, at: token)
             )
         }
+    }
+
+    /// Whether the declaration of the variable named at `offset` has `attribute`.
+    func hasAttribute(_ attribute: String, variableAt offset: Int) -> Bool {
+        var node = tree.token(at: AbsolutePosition(utf8Offset: offset))?.parent
+        while let current = node, !current.is(VariableDeclSyntax.self) { node = current.parent }
+        return node?.as(VariableDeclSyntax.self)?.attributes.contains {
+            $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription == attribute
+        } == true
+    }
+
+    /// Offsets of the types that the protocol named at `offset` requires of
+    /// `Self` in its where clause.
+    func selfRequirements(ofProtocolAt offset: Int) -> [Int] {
+        let declaration = tree.token(at: AbsolutePosition(utf8Offset: offset))?.parent?.as(ProtocolDeclSyntax.self)
+        let requirements = declaration?.genericWhereClause?.requirements ?? []
+        return requirements.compactMap { $0.requirement.as(ConformanceRequirementSyntax.self) }
+            .filter { $0.leftType.trimmedDescription == "Self" }
+            .flatMap { $0.rightType.tokens(viewMode: .sourceAccurate).filter(Self.isName) }
+            .map(\.positionAfterSkippingLeadingTrivia.utf8Offset)
     }
 
     /// Whether the enum case named at `offset` is given a raw value.
@@ -118,61 +154,19 @@ struct SwiftText {
     }
 
     /// The token's text without backticks.
-    private static func name(of token: TokenSyntax) -> String {
+    static func name(of token: TokenSyntax) -> String {
         let text = token.text
         return text.count > 2 && text.hasPrefix("`") && text.hasSuffix("`") ? String(text.dropFirst().dropLast()) : text
     }
 
-    private static func isMember(_ token: TokenSyntax) -> Bool {
-        guard let reference = token.parent?.as(DeclReferenceExprSyntax.self), let parent = reference.parent else { return false }
-        return parent.is(KeyPathPropertyComponentSyntax.self)
-            || parent.as(MemberAccessExprSyntax.self)?.declName.id == reference.id
-    }
-
-    private static func isConditional(_ token: TokenSyntax) -> Bool {
+    private static func branch(of token: TokenSyntax) -> Range<Int>? {
         var node = token.parent
         while let current = node {
-            if current.is(IfConfigClauseSyntax.self) { return true }
-            node = current.parent
-        }
-        return false
-    }
-
-    /// Goes out from the token through what encloses it, to a generic parameter
-    /// `name` or a type `name` among a function body's statements. A type's own
-    /// members are left alone: the index has those.
-    private static func isLocalName(_ name: String, at token: TokenSyntax) -> Bool {
-        var node = token.parent
-        while let current = node {
-            if let generic = current.asProtocol(WithGenericParametersSyntax.self),
-               generic.genericParameterClause?.parameters.contains(where: { Self.name(of: $0.name) == name }) == true {
-                return true
-            }
-            if let statements = current.as(CodeBlockItemListSyntax.self), !isTopLevel(statements),
-               statements.contains(where: { declaresType(name, $0.item) }) {
-                return true
+            if current.is(IfConfigClauseSyntax.self) {
+                return current.positionAfterSkippingLeadingTrivia.utf8Offset ..< current.endPositionBeforeTrailingTrivia.utf8Offset
             }
             node = current.parent
         }
-        return false
-    }
-
-    /// Whether the statements are a file's own, those of its `#if`s included.
-    private static func isTopLevel(_ statements: CodeBlockItemListSyntax) -> Bool {
-        var node = statements.parent
-        while let current = node {
-            if current.is(CodeBlockSyntax.self) || current.is(ClosureExprSyntax.self) || current.is(AccessorBlockSyntax.self) {
-                return false
-            }
-            node = current.parent
-        }
-        return true
-    }
-
-    private static func declaresType(_ name: String, _ item: CodeBlockItemSyntax.Item) -> Bool {
-        guard case .decl(let declaration) = item, let named = declaration.asProtocol(NamedDeclSyntax.self) else { return false }
-        let isType = declaration.is(StructDeclSyntax.self) || declaration.is(EnumDeclSyntax.self)
-            || declaration.is(ClassDeclSyntax.self) || declaration.is(ActorDeclSyntax.self) || declaration.is(TypeAliasDeclSyntax.self)
-        return isType && Self.name(of: named.name) == name
+        return nil
     }
 }

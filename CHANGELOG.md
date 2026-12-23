@@ -57,6 +57,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `wrappedValue`, `buildBlock` or `CodingKeys` (`name_known_to_compiler`).
 - `plan_rename` finds a name after a module selector (`Kit::Remote`), and leaves
   out a second row the compiler writes at `case Type.name`.
+- `plan_rename` refuses a dependency's symbols, which SwiftPM and Xcode build
+  from source and index, and what a build plugin writes; it gave them as green.
+- `plan_rename` and `find_references` list uses in an `#if` branch that was not
+  built, or a file of no target, for functions, variables and members without a
+  dot too.
+- A new name that already stands in a file of the plan is a warning
+  (`new_name_in_use`).
 - The source is read with the Swift project's own parser (swift-syntax). Each
   Swift pattern a rename is tested on is in docs/rename-patterns.md.
 - sourcekit-lsp's locations are matched on lines with non-ASCII text, given in

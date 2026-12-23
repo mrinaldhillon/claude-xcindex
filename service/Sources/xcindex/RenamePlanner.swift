@@ -26,6 +26,7 @@ protocol RenamePlannerQueryBackend {
     func macroCompanions(ofProperty usr: String) -> [String]
     func codingCounterparts(of usr: String) -> [String]
     func nameIsStored(usr: String) -> Bool
+    func isCodingKeyOfCase(usr: String) -> Bool
     func occurrences(ofUSR usr: String, roles: SymbolRole) -> [SymbolOccurrence]
     func writtenColumn(of occurrence: SymbolOccurrence, sources: SourceLines) -> Int?
 }
@@ -106,8 +107,18 @@ struct RenamePlanner {
             ranges: ranges,
             summary: PlanSummary.counting(ranges),
             refusal: nil,
-            warnings: labels.allRead ? [] : [.callLabelsNotRead]
+            warnings: (labels.allRead ? [] : [.callLabelsNotRead]) + (isInUse(newName, in: ranges) ? [.newNameInUse] : [])
         )
+    }
+
+    /// Whether `name` already stands in the code of a file the ranges are in:
+    /// it may be another symbol there, which the renamed one would then hide,
+    /// clash with or be taken for.
+    private func isInUse(_ name: String, in ranges: [RenameRange]) -> Bool {
+        Set(ranges.map(\.path)).contains { path in
+            guard !sources.mentions(name, path: path).isEmpty else { return false }
+            return !path.hasSuffix(".swift") || !sources.words(name, path: path).isEmpty
+        }
     }
 }
 
@@ -157,7 +168,7 @@ extension RenamePlanner {
                 refusal: RefusalReason.generatedSource(path: def.path).refusal()
             )
         }
-        if isSDKPath(def.path) {
+        if Self.isOutsideProject(def.path) {
             return RenamePlan.refused(
                 usr: usr, oldName: oldName, newName: newName,
                 generatedAt: generatedAt, indexFreshness: freshness,
@@ -179,7 +190,7 @@ extension RenamePlanner {
     /// place (an operator), or a parameter, of whose uses the index holds some.
     private func unrenameableReason(usr: String, name: String) -> RefusalReason? {
         let kind = querier.occurrences(ofUSR: usr, roles: [.definition, .declaration]).first?.symbol.kind
-        if let kind, Self.namesKnownToCompiler[name]?.contains(kind) == true {
+        if let kind, Self.namesKnownToCompiler[name]?.contains(kind) == true || querier.isCodingKeyOfCase(usr: usr) {
             return .nameKnownToCompiler(name: name)
         }
         if SourceLines.uncheckable.contains(name) || !SourceLines.isIdentifier(name) {
@@ -215,7 +226,7 @@ extension RenamePlanner {
         var next = 0
         while next < usrs.count {
             let overridden = querier.findOverridden(usr: usrs[next])
-            if let outside = overridden.first(where: { $0.definitionPath.map(isSDKPath) ?? true }) {
+            if let outside = overridden.first(where: { $0.definitionPath.map(Self.isOutsideProject) ?? true }) {
                 return (usrs, outside)
             }
             let related = overridden.map(\.usr) + querier.findOverrides(usr: usrs[next]).map(\.usr)
@@ -540,11 +551,19 @@ extension RenamePlanner {
 
     /// A file the build writes, and writes again: an edit there does not last.
     static func isGenerated(_ path: String) -> Bool {
-        path.contains("/DerivedSources/")
+        [
+            "/DerivedSources/", "/Intermediates.noindex/", "/BuildToolPluginIntermediates/",
+            // What build plugins write: SwiftPM's folder, and Xcode's.
+            "/plugins/outputs/", "/SourcePackages/plugins/"
+        ].contains(where: path.contains)
     }
 
-    private func isSDKPath(_ path: String) -> Bool {
-        return RenamePlanner.isSDKPath(path)
+    /// The SDK's, or a dependency's: SwiftPM and Xcode build those from source,
+    /// and index them, in a checkout that is fetched again.
+    static func isOutsideProject(_ path: String) -> Bool {
+        isSDKPath(path) || ["/.build/", "/SourcePackages/"].contains { folder in
+            ["checkouts/", "registry/"].contains { path.contains(folder + $0) }
+        }
     }
 
     /// Heuristic match for Xcode toolchain / SDK / user-toolchain paths.
@@ -790,6 +809,8 @@ enum RenameWarning: String, Codable, Equatable {
     /// A call of the memberwise initializer could not be read to its end, so
     /// the property's label there may be missing from the plan.
     case callLabelsNotRead = "call_labels_not_read"
+    /// The new name already stands in a file the plan edits.
+    case newNameInUse = "new_name_in_use"
 }
 
 enum RenameReason: String, Codable {
