@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-23
+
 ### Removed
 - **Breaking:** the skills `swift-find-references`, `swift-blast-radius`,
   `swift-refactor-plan` and `swift-rename-symbol`, and the subagent
@@ -84,6 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - An edited header is named stale: it is judged by the units that include it.
 - A submodule's Swift files count as the project's, in `status` and in the note
   that uses may be missing.
+
+## [2.2.5] to [2.2.8] - 2026-12
 
 From the feedback on mrinaldhillon/ios-kit#53 and ios-kit 0.64.2, whose
 language server now indexes local packages for the iPhone beside the older
